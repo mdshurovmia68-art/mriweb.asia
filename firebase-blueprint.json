@@ -1,0 +1,774 @@
+{
+  "entities": {
+    "Course": {
+      "title": "Course",
+      "description": "A digital course listed in Diamond, Gold, or Platinum category.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120,
+          "description": "Course title"
+        },
+        "subtitle": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 200,
+          "description": "Short subtitle describing the course outcome"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 2000,
+          "description": "Detailed curriculum overview"
+        },
+        "category": {
+          "type": "string",
+          "enum": ["diamond", "gold", "platinum"],
+          "description": "Course tier category"
+        },
+        "price": {
+          "type": "number",
+          "description": "Current selling price in BDT"
+        },
+        "originalPrice": {
+          "type": "number",
+          "description": "Original price before discount in BDT"
+        },
+        "duration": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60,
+          "description": "Course length and module count"
+        },
+        "instructor": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "Lead instructor name"
+        },
+        "lessons": {
+          "type": "array",
+          "description": "Ordered list of up to 30 lesson titles"
+        },
+        "videoUrl": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Course intro or preview video URL"
+        },
+        "introVideoStatus": {
+          "type": "string",
+          "enum": ["published", "unpublished"],
+          "description": "Publish status for the course intro video (defaults to published when omitted)"
+        },
+        "lessonVideos": {
+          "type": "array",
+          "description": "Ordered list of up to 30 video URLs matching lessons"
+        },
+        "lessonStatuses": {
+          "type": "array",
+          "description": "Ordered list of up to 30 publish statuses (published or unpublished) matching lessons"
+        },
+        "imageUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000,
+          "description": "Course thumbnail image path or Firebase Storage URL"
+        },
+        "isArchived": {
+          "type": "boolean",
+          "description": "Soft-archive flag"
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Admin UID who created the course"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp"
+        }
+      },
+      "required": [
+        "title",
+        "subtitle",
+        "description",
+        "category",
+        "price",
+        "originalPrice",
+        "duration",
+        "instructor",
+        "lessons",
+        "imageUrl",
+        "isArchived",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Non-PII user account record keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authenticated user UID"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Display name"
+        },
+        "authMethod": {
+          "type": "string",
+          "enum": ["google", "phone"],
+          "description": "Sign-in provider type"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp"
+        }
+      },
+      "required": ["uid", "displayName", "authMethod", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated PII document storing email and phone number for a user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner user UID"
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Verified email address if available"
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 25,
+          "description": "Phone number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp"
+        }
+      },
+      "required": ["uid", "email", "phone", "updatedAt"]
+    },
+    "Enrollment": {
+      "title": "Enrollment",
+      "description": "Immutable-history course purchase and enrollment record.",
+      "type": "object",
+      "properties": {
+        "courseId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Target course document ID"
+        },
+        "courseTitle": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120,
+          "description": "Snapshot of purchased course title"
+        },
+        "category": {
+          "type": "string",
+          "enum": ["diamond", "gold", "platinum"],
+          "description": "Course tier at time of purchase"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Purchasing student UID"
+        },
+        "studentName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Student full name"
+        },
+        "contactInfo": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120,
+          "description": "Student email or phone contact"
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["bkash", "nagad", "rocket", "card", "direct"],
+          "description": "Payment channel used"
+        },
+        "transactionId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64,
+          "description": "Payment transaction reference"
+        },
+        "amountPaid": {
+          "type": "number",
+          "description": "Amount paid in BDT"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "active", "cancelled"],
+          "description": "Order approval status"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp"
+        }
+      },
+      "required": [
+        "courseId",
+        "courseTitle",
+        "category",
+        "userId",
+        "studentName",
+        "contactInfo",
+        "paymentMethod",
+        "transactionId",
+        "amountPaid",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Platform announcement published by the Admin and shown to all users.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120,
+          "description": "Announcement headline"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 2000,
+          "description": "Announcement body text"
+        },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Optional announcement image URL"
+        },
+        "isPublished": {
+          "type": "boolean",
+          "description": "Whether announcement is visible to users"
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Admin UID who created the announcement"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp"
+        }
+      },
+      "required": [
+        "title",
+        "description",
+        "imageUrl",
+        "isPublished",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SitePoster": {
+      "title": "SitePoster",
+      "description": "Homepage hero poster configuration managed by Admin.",
+      "type": "object",
+      "properties": {
+        "imageUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000,
+          "description": "Homepage hero poster URL"
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Optional poster alt/caption"
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Admin UID who updated the poster"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp"
+        }
+      },
+      "required": ["imageUrl", "title", "updatedBy", "updatedAt"]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "Student support request and admin reply record.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Student UID"
+        },
+        "studentName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Student display name"
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Student email"
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120,
+          "description": "Support ticket subject"
+        },
+        "message": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 2000,
+          "description": "Support ticket message"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["open", "resolved"],
+          "description": "Ticket resolution status"
+        },
+        "adminReply": {
+          "type": "string",
+          "maxLength": 2000,
+          "description": "Admin response message"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp"
+        }
+      },
+      "required": [
+        "userId",
+        "studentName",
+        "email",
+        "subject",
+        "message",
+        "status",
+        "adminReply",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ReferralProfile": {
+      "title": "ReferralProfile",
+      "description": "Unique referral code record for an authenticated user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner user UID"
+        },
+        "referralCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9_\\-]+$",
+          "description": "User referral code"
+        },
+        "referredByCode": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "Referral code used at signup if any"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp"
+        }
+      },
+      "required": ["uid", "referralCode", "referredByCode", "createdAt", "updatedAt"]
+    },
+    "ReferralCodeLookup": {
+      "title": "ReferralCodeLookup",
+      "description": "Publicly-verifiable mapping from referral code to owner UID.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9_\\-]+$",
+          "description": "Referral code"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Referrer UID"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        }
+      },
+      "required": ["code", "ownerUid", "createdAt"]
+    },
+    "ReferralClaim": {
+      "title": "ReferralClaim",
+      "description": "Single immutable referral claim created when a referred user joins.",
+      "type": "object",
+      "properties": {
+        "claimedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "New user UID"
+        },
+        "claimedByName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "New user display name"
+        },
+        "referrerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Referrer UID"
+        },
+        "referralCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9_\\-]+$",
+          "description": "Used referral code"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        }
+      },
+      "required": ["claimedByUid", "claimedByName", "referrerUid", "referralCode", "createdAt"]
+    },
+    "MediaFile": {
+      "title": "MediaFile",
+      "description": "Compressed image or chunked video manifest stored in Firestore for reliable mobile uploads.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Media asset document ID"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["image", "video"],
+          "description": "Asset media kind"
+        },
+        "mimeType": {
+          "type": "string",
+          "enum": [
+            "image/jpeg",
+            "image/png",
+            "image/webp",
+            "image/gif",
+            "video/mp4",
+            "video/webm",
+            "video/quicktime"
+          ],
+          "description": "MIME type"
+        },
+        "sizeBytes": {
+          "type": "number",
+          "description": "Original or encoded payload byte length"
+        },
+        "dataUrl": {
+          "type": "string",
+          "minLength": 20,
+          "maxLength": 950000,
+          "description": "Base64 data URL for inline images and small clips"
+        },
+        "chunkCount": {
+          "type": "number",
+          "description": "Number of binary chunks stored in the chunks subcollection for direct video uploads"
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Admin UID who uploaded the asset"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        }
+      },
+      "required": ["id", "kind", "mimeType", "sizeBytes", "createdBy", "createdAt"]
+    },
+    "MediaChunk": {
+      "title": "MediaChunk",
+      "description": "Binary video chunk stored under a parent MediaFile document.",
+      "type": "object",
+      "properties": {
+        "index": {
+          "type": "number",
+          "description": "0-based chunk index matching document ID"
+        },
+        "data": {
+          "type": "string",
+          "description": "Firestore Bytes payload up to 800000 bytes"
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Admin UID who uploaded the chunk"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        }
+      },
+      "required": ["index", "data", "createdBy", "createdAt"]
+    },
+    "DailyPost": {
+      "title": "DailyPost",
+      "description": "Dynamic daily homepage post managed by Admin with title, description, image, and button text.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 140,
+          "description": "Homepage post headline"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 2000,
+          "description": "Homepage post description"
+        },
+        "buttonText": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60,
+          "description": "Call-to-action button label"
+        },
+        "imageUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000,
+          "description": "Post image path, Firebase Storage URL, or media:// reference"
+        },
+        "isPublished": {
+          "type": "boolean",
+          "description": "Whether the post is eligible to show on the homepage"
+        },
+        "publishedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest publish action"
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Admin UID who created the post"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp"
+        }
+      },
+      "required": [
+        "title",
+        "description",
+        "buttonText",
+        "imageUrl",
+        "isPublished",
+        "publishedAt",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CategoryImage": {
+      "title": "CategoryImage",
+      "description": "Custom thumbnail image configuration for Diamond, Gold, and Platinum course categories.",
+      "type": "object",
+      "properties": {
+        "category": {
+          "type": "string",
+          "enum": ["diamond", "gold", "platinum"],
+          "description": "Course category key matching document ID"
+        },
+        "imageUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000,
+          "description": "Category image path, Firebase Storage URL, or media:// reference"
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Admin UID who updated the category image"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp"
+        }
+      },
+      "required": ["category", "imageUrl", "updatedBy", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/courses/{courseId}": {
+      "schema": { "$ref": "#/entities/Course" },
+      "description": "Course catalog across Diamond, Gold, and Platinum categories"
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Non-PII student and member profile documents"
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Owner/Admin-only isolated PII documents"
+    },
+    "/enrollments/{enrollmentId}": {
+      "schema": { "$ref": "#/entities/Enrollment" },
+      "description": "Persistent student course enrollments and payment verifications"
+    },
+    "/announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/Announcement" },
+      "description": "Admin-managed announcements visible on dashboards"
+    },
+    "/siteSettings/{docId}": {
+      "schema": { "$ref": "#/entities/SitePoster" },
+      "description": "Site-wide settings including homepage hero poster"
+    },
+    "/supportTickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/SupportTicket" },
+      "description": "Student support requests and admin responses"
+    },
+    "/referrals/{userId}": {
+      "schema": { "$ref": "#/entities/ReferralProfile" },
+      "description": "Per-user referral code profile"
+    },
+    "/referralCodes/{code}": {
+      "schema": { "$ref": "#/entities/ReferralCodeLookup" },
+      "description": "Referral code lookup documents"
+    },
+    "/referralClaims/{claimId}": {
+      "schema": { "$ref": "#/entities/ReferralClaim" },
+      "description": "Verified referral signup records"
+    },
+    "/mediaFiles/{mediaId}": {
+      "schema": { "$ref": "#/entities/MediaFile" },
+      "description": "Admin-uploaded compressed thumbnails, posters, announcements, and chunked video manifests"
+    },
+    "/mediaFiles/{mediaId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/MediaChunk" },
+      "description": "Sequential binary chunks for directly uploaded course videos"
+    },
+    "/dailyPosts/{postId}": {
+      "schema": { "$ref": "#/entities/DailyPost" },
+      "description": "Admin-managed daily homepage posts with latest published fallback"
+    },
+    "/categoryImages/{categoryId}": {
+      "schema": { "$ref": "#/entities/CategoryImage" },
+      "description": "Admin-managed custom images for Diamond, Gold, and Platinum categories"
+    }
+  }
+}

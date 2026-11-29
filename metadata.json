@@ -1,0 +1,8 @@
+{
+  "name": "Shurov Academy",
+  "description": "ডায়মন্ড, গোল্ড ও প্লাটিনাম ক্যাটাগরির প্রিমিয়াম অনলাইন কোর্স এবং মেন্টরশিপ প্ল্যাটফর্ম।",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
