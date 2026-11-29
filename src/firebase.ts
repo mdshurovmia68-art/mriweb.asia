@@ -1,15 +1,13 @@
-import { initializeApp } from 'firebase/app';
+import { getApp, getApps, initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import {
-  Bytes,
   collection,
   deleteDoc,
   doc,
   getDoc,
   getDocFromServer,
+  getFirestore,
   initializeFirestore,
-  serverTimestamp,
-  setDoc,
 } from 'firebase/firestore';
 import {
   deleteObject,
@@ -21,16 +19,25 @@ import {
 } from 'firebase/storage';
 import firebaseConfig from '../firebase-applet-config.json';
 
-const app = initializeApp(firebaseConfig);
-export const db = initializeFirestore(
-  app,
-  { experimentalAutoDetectLongPolling: true },
-  firebaseConfig.firestoreDatabaseId
-);
+const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
+
+function createFirestoreClient() {
+  try {
+    return initializeFirestore(
+      app,
+      { experimentalAutoDetectLongPolling: true },
+      firebaseConfig.firestoreDatabaseId
+    );
+  } catch {
+    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
+}
+
+export const db = createFirestoreClient();
 export const auth = getAuth(app);
 export const storage = getStorage(app);
 
-// Prevent 10-minute silent 0% stalls when Firebase Storage bucket is not yet provisioned
+// Prevent long silent stalls when Firebase Storage bucket is not yet provisioned
 storage.maxUploadRetryTime = 10000;
 storage.maxOperationRetryTime = 10000;
 
@@ -38,6 +45,7 @@ export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
+export const FIREBASE_DATABASE_ID = firebaseConfig.firestoreDatabaseId || '(default)';
 export const FIREBASE_STORAGE_BUCKET = firebaseConfig.storageBucket;
 export const MEDIA_URL_PREFIX = 'media://';
 
@@ -45,6 +53,7 @@ export interface UploadProgressInfo {
   percent: number;
   bytesTransferred: number;
   totalBytes: number;
+  statusText?: string;
 }
 
 export interface CancellableUpload {
@@ -54,16 +63,53 @@ export interface CancellableUpload {
 
 export type StorageBucketStatus = 'ready' | 'not-activated' | 'unknown';
 
+const STORAGE_STATUS_CACHE_KEY = `mri_storage_status_${FIREBASE_PROJECT_ID}`;
 let cachedBucketStatus: { status: StorageBucketStatus; checkedAt: number } | null = null;
+
+function readPersistedBucketStatus(): { status: StorageBucketStatus; checkedAt: number } | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_STATUS_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { status?: StorageBucketStatus; checkedAt?: number };
+    if (
+      (parsed.status === 'ready' || parsed.status === 'not-activated') &&
+      typeof parsed.checkedAt === 'number'
+    ) {
+      return { status: parsed.status, checkedAt: parsed.checkedAt };
+    }
+  } catch {
+    // ignore storage access issues
+  }
+  return null;
+}
+
+function writePersistedBucketStatus(status: StorageBucketStatus) {
+  if (status === 'unknown') return;
+  const entry = { status, checkedAt: Date.now() };
+  cachedBucketStatus = entry;
+  try {
+    localStorage.setItem(STORAGE_STATUS_CACHE_KEY, JSON.stringify(entry));
+  } catch {
+    // ignore storage access issues
+  }
+}
 
 export async function checkStorageBucketStatus(force = false): Promise<StorageBucketStatus> {
   if (!FIREBASE_STORAGE_BUCKET) return 'not-activated';
-  const ttl = cachedBucketStatus?.status === 'not-activated' ? 300000 : 30000;
-  if (!force && cachedBucketStatus && Date.now() - cachedBucketStatus.checkedAt < ttl) {
-    return cachedBucketStatus.status;
+  const current = cachedBucketStatus ?? readPersistedBucketStatus();
+  if (current) {
+    cachedBucketStatus = current;
+  }
+  const ttl = current?.status === 'not-activated' ? 24 * 60 * 60 * 1000 : 5 * 60 * 1000;
+  if (!force && current && Date.now() - current.checkedAt < ttl) {
+    return current.status;
+  }
+  if (!force) {
+    // Default cleanly to direct Firestore media path unless explicitly checked or marked ready
+    return current?.status ?? 'not-activated';
   }
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const timeoutId = controller ? setTimeout(() => controller.abort(), 4000) : null;
+  const timeoutId = controller ? setTimeout(() => controller.abort(), 5000) : null;
   try {
     const res = await fetch(
       `https://firebasestorage.googleapis.com/v0/b/${encodeURIComponent(
@@ -72,10 +118,10 @@ export async function checkStorageBucketStatus(force = false): Promise<StorageBu
       { method: 'GET', signal: controller?.signal }
     );
     const status: StorageBucketStatus = res.status === 404 ? 'not-activated' : 'ready';
-    cachedBucketStatus = { status, checkedAt: Date.now() };
+    writePersistedBucketStatus(status);
     return status;
   } catch {
-    return cachedBucketStatus?.status ?? 'unknown';
+    return current?.status ?? 'unknown';
   } finally {
     if (timeoutId) clearTimeout(timeoutId);
   }
@@ -122,7 +168,7 @@ export function isValidImageFile(file: File): boolean {
 export function isValidVideoFile(file: File): boolean {
   return (
     file.type.startsWith('video/') ||
-    /\.(mp4|mov|webm|m4v|mkv|avi|3gp)$/i.test(file.name)
+    /\.(mp4|mov|webm|m4v|mkv|avi|3gp|mpeg|mpg|ts)$/i.test(file.name)
   );
 }
 
@@ -372,10 +418,11 @@ function readFileAsDataUrl(file: File): Promise<string> {
   });
 }
 
-const FIRESTORE_VIDEO_CHUNK_BYTES = 256 * 1024;
+const FIRESTORE_VIDEO_CHUNK_BYTES = 384 * 1024;
 const MAX_FIRESTORE_CHUNKED_VIDEO_BYTES = 250 * 1024 * 1024;
 const MAX_FIRESTORE_VIDEO_CHUNKS = 1024;
-const FIRESTORE_WRITE_TIMEOUT_MS = 25000;
+const XHR_INACTIVITY_TIMEOUT_MS = 45000;
+const XHR_TOTAL_TIMEOUT_MS = 120000;
 
 function normalizeVideoMimeForStorage(file: File): 'video/mp4' | 'video/webm' | 'video/quicktime' {
   const inferred = inferContentType(file, 'video').toLowerCase();
@@ -388,62 +435,275 @@ function formatSizeMb(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function withTimeout<T>(promise: Promise<T>, timeoutMs: number, timeoutMessage: string): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      const err = new Error(timeoutMessage) as Error & { code?: string };
-      err.code = 'storage/write-timeout';
+function uint8ArrayToBase64(bytes: Uint8Array): string {
+  const step = 0x4000;
+  const parts: string[] = [];
+  for (let i = 0; i < bytes.length; i += step) {
+    parts.push(String.fromCharCode(...bytes.subarray(i, i + step)));
+  }
+  return btoa(parts.join(''));
+}
+
+function firestoreDocResourcePath(relativeDocPath: string): string {
+  return `projects/${FIREBASE_PROJECT_ID}/databases/${FIREBASE_DATABASE_ID}/documents/${relativeDocPath}`;
+}
+
+function firestoreCommitEndpoint(): string {
+  return `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    FIREBASE_PROJECT_ID
+  )}/databases/${encodeURIComponent(FIREBASE_DATABASE_ID)}/documents:commit`;
+}
+
+type FirestoreRestError = Error & {
+  code?: string;
+  httpStatus?: number;
+  firestoreStatus?: string;
+};
+
+function makeMediaError(message: string, code: string, httpStatus?: number, firestoreStatus?: string): FirestoreRestError {
+  const err = new Error(message) as FirestoreRestError;
+  err.code = code;
+  if (httpStatus !== undefined) err.httpStatus = httpStatus;
+  if (firestoreStatus !== undefined) err.firestoreStatus = firestoreStatus;
+  return err;
+}
+
+function sendFirestoreCommitXhr(
+  bodyJson: string,
+  idToken: string,
+  registerAbort: (abortFn: () => void) => () => void,
+  onUploadBytes?: (loaded: number, total: number) => void
+): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    let settled = false;
+    let inactivityTimer: ReturnType<typeof setTimeout> | null = null;
+    let totalTimer: ReturnType<typeof setTimeout> | null = null;
+    let unregisterAbort: () => void = () => {};
+
+    const cleanup = () => {
+      if (inactivityTimer) clearTimeout(inactivityTimer);
+      if (totalTimer) clearTimeout(totalTimer);
+      unregisterAbort();
+    };
+
+    const failWith = (err: FirestoreRestError) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
       reject(err);
-    }, timeoutMs);
-    promise.then(
-      (val) => {
-        clearTimeout(timer);
-        resolve(val);
-      },
-      (err) => {
-        clearTimeout(timer);
-        reject(err);
+    };
+
+    const resetInactivity = () => {
+      if (inactivityTimer) clearTimeout(inactivityTimer);
+      inactivityTimer = setTimeout(() => {
+        try {
+          xhr.abort();
+        } catch {
+          // ignore abort errors
+        }
+        failWith(
+          makeMediaError(
+            'ইন্টারনেট সংযোগে কোনো ডেটা যাচ্ছে না (ইনঅ্যাক্টিভিটি টাইমআউট)। ভালো 4G/Wi-Fi সংযোগে আবার চেষ্টা করুন।',
+            'storage/write-timeout'
+          )
+        );
+      }, XHR_INACTIVITY_TIMEOUT_MS);
+    };
+
+    totalTimer = setTimeout(() => {
+      try {
+        xhr.abort();
+      } catch {
+        // ignore abort errors
       }
-    );
+      failWith(
+        makeMediaError(
+          'ইন্টারনেট স্পিড অত্যন্ত ধীর হওয়ায় আপলোড সম্পন্ন করা যায়নি। আবার চেষ্টা করুন বা Google Drive লিংক দিন।',
+          'storage/write-timeout'
+        )
+      );
+    }, XHR_TOTAL_TIMEOUT_MS);
+
+    resetInactivity();
+
+    unregisterAbort = registerAbort(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      try {
+        xhr.abort();
+      } catch {
+        // ignore abort errors
+      }
+      reject(makeMediaError('Upload cancelled.', 'storage/canceled'));
+    });
+
+    xhr.open('POST', firestoreCommitEndpoint(), true);
+    xhr.setRequestHeader('Authorization', `Bearer ${idToken}`);
+    xhr.setRequestHeader('Content-Type', 'application/json');
+
+    xhr.upload.onprogress = (ev) => {
+      resetInactivity();
+      if (onUploadBytes && ev.lengthComputable && ev.total > 0) {
+        onUploadBytes(ev.loaded, ev.total);
+      }
+    };
+
+    xhr.onload = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve();
+        return;
+      }
+
+      let serverStatus = '';
+      let serverMessage = '';
+      try {
+        const parsed = JSON.parse(xhr.responseText) as {
+          error?: { status?: string; message?: string; code?: number };
+        };
+        serverStatus = parsed?.error?.status || '';
+        serverMessage = parsed?.error?.message || '';
+      } catch {
+        serverMessage = xhr.responseText?.slice(0, 200) || '';
+      }
+
+      if (xhr.status === 409 || serverStatus === 'ALREADY_EXISTS') {
+        resolve();
+        return;
+      }
+
+      const detail = serverMessage ? ` (${serverStatus || xhr.status}: ${serverMessage})` : ` (HTTP ${xhr.status})`;
+      if (xhr.status === 401 || serverStatus === 'UNAUTHENTICATED') {
+        failWith(makeMediaError(`লগইন সেশন মেয়াদোত্তীর্ণ${detail}`, 'auth/unauthenticated', xhr.status, serverStatus));
+        return;
+      }
+      if (xhr.status === 403 || serverStatus === 'PERMISSION_DENIED') {
+        failWith(
+          makeMediaError(
+            `এডমিন অ্যাকাউন্ট যাচাই হয়নি বা অনুমতি নেই${detail}`,
+            'permission-denied',
+            xhr.status,
+            serverStatus
+          )
+        );
+        return;
+      }
+      if (xhr.status === 429 || serverStatus === 'RESOURCE_EXHAUSTED' || serverMessage.toLowerCase().includes('quota')) {
+        failWith(
+          makeMediaError(
+            `দৈনিক ফ্রি ডেটাবেস কোটা পূর্ণ হয়েছে (Quota exceeded)${detail}`,
+            'resource-exhausted',
+            xhr.status,
+            serverStatus
+          )
+        );
+        return;
+      }
+      failWith(
+        makeMediaError(
+          `সার্ভারে সংরক্ষণ ব্যর্থ হয়েছে${detail}`,
+          `http-${xhr.status}`,
+          xhr.status,
+          serverStatus
+        )
+      );
+    };
+
+    xhr.onerror = () => {
+      failWith(
+        makeMediaError(
+          'নেটওয়ার্ক সংযোগ পাওয়া যাচ্ছে না। মোবাইল ডেটা বা Wi-Fi যাচাই করে আবার চেষ্টা করুন।',
+          'network-error'
+        )
+      );
+    };
+
+    xhr.onabort = () => {
+      failWith(makeMediaError('Upload cancelled.', 'storage/canceled'));
+    };
+
+    xhr.send(bodyJson);
   });
 }
 
-async function setDocWithRetry(
-  writeFn: () => Promise<void>,
+async function commitWithRetry(
+  buildPayload: () => string,
+  getToken: (forceRefresh?: boolean) => Promise<string>,
   isCancelled: () => boolean,
-  attempts = 4,
-  timeoutMs = FIRESTORE_WRITE_TIMEOUT_MS
+  registerActiveAbort: (fn: () => void) => () => void,
+  onUploadBytes?: (loaded: number, total: number) => void,
+  attempts = 4
 ): Promise<void> {
   let lastError: unknown;
+  let forceRefreshNext = false;
+
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     if (isCancelled()) {
-      const cancelErr = new Error('Upload cancelled.') as Error & { code?: string };
-      cancelErr.code = 'storage/canceled';
-      throw cancelErr;
+      throw makeMediaError('Upload cancelled.', 'storage/canceled');
     }
     try {
-      await withTimeout(
-        writeFn(),
-        timeoutMs,
-        'ইন্টারনেট স্পিড অত্যন্ত ধীর বা সংযোগ বিচ্ছিন্ন হয়েছে। ভালো 4G/Wi-Fi সংযোগে আবার চেষ্টা করুন অথবা Google Drive / YouTube লিংক দিন।'
-      );
+      const token = await getToken(forceRefreshNext);
+      forceRefreshNext = false;
+      await sendFirestoreCommitXhr(buildPayload(), token, registerActiveAbort, onUploadBytes);
       return;
     } catch (err) {
       lastError = err;
-      const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
-      // Do not retry deterministic permission or invalid-argument errors
-      if (msg.includes('permission') || msg.includes('invalid-argument')) {
+      const restErr = err as FirestoreRestError;
+      if (isCancelled() || restErr.code === 'storage/canceled') {
+        throw makeMediaError('Upload cancelled.', 'storage/canceled');
+      }
+      if (restErr.code === 'auth/unauthenticated') {
+        forceRefreshNext = true;
+      } else if (
+        restErr.code === 'permission-denied' ||
+        restErr.code === 'resource-exhausted' ||
+        restErr.httpStatus === 400 ||
+        restErr.firestoreStatus === 'INVALID_ARGUMENT'
+      ) {
         throw err;
       }
       if (attempt < attempts - 1) {
-        await new Promise((r) => setTimeout(r, 600 * (attempt + 1)));
+        await new Promise((r) => setTimeout(r, 700 * (attempt + 1)));
       }
     }
   }
   throw lastError;
 }
 
-async function cleanupPartialMediaChunks(mediaId: string, chunkIndices: number[]) {
+async function cleanupPartialMediaChunks(
+  mediaId: string,
+  chunkIndices: number[],
+  idToken?: string
+) {
+  try {
+    const token = idToken || (await auth.currentUser?.getIdToken());
+    if (token) {
+      const pathsToDelete = [
+        ...chunkIndices.map((idx) => firestoreDocResourcePath(`mediaFiles/${mediaId}/chunks/${idx}`)),
+        firestoreDocResourcePath(`mediaFiles/${mediaId}`),
+      ];
+      for (let i = 0; i < pathsToDelete.length; i += 200) {
+        const writes = pathsToDelete.slice(i, i + 200).map((name) => ({ delete: name }));
+        await fetch(firestoreCommitEndpoint(), {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ writes }),
+        }).catch(() => {});
+      }
+      return;
+    }
+  } catch {
+    // Fallback to SDK deletes below if REST token unavailable
+  }
+
   const batchSize = 10;
   for (let i = 0; i < chunkIndices.length; i += batchSize) {
     const slice = chunkIndices.slice(i, i + batchSize);
@@ -458,172 +718,321 @@ async function uploadToFirestoreMediaCollection(
   file: File,
   kind: 'image' | 'video',
   onProgress: (info: UploadProgressInfo) => void,
-  isCancelled: () => boolean
+  isCancelled: () => boolean,
+  registerAbort: (abortFn: () => void) => void
 ): Promise<string> {
-  const totalBytes = file.size || 1;
-  if (!auth.currentUser) {
+  const activeUser = auth.currentUser;
+  if (!activeUser) {
     throw new Error('আপলোড করার জন্য অনুগ্রহ করে এডমিন অ্যাকাউন্টে লগইন করুন।');
   }
 
+  let cachedToken = await activeUser.getIdToken();
+  const getToken = async (forceRefresh = false) => {
+    if (forceRefresh) {
+      cachedToken = await activeUser.getIdToken(true);
+    }
+    return cachedToken;
+  };
+
+  const activeAborts = new Set<() => void>();
+  registerAbort(() => {
+    Array.from(activeAborts).forEach((fn) => fn());
+    activeAborts.clear();
+  });
+
+  const trackAbort = (fn: () => void) => {
+    activeAborts.add(fn);
+    return () => {
+      activeAborts.delete(fn);
+    };
+  };
+
+  const uid = activeUser.uid;
+  const mediaId = doc(collection(db, 'mediaFiles')).id;
+
   if (kind === 'video') {
+    if (!file.size || file.size <= 0) {
+      throw makeMediaError(
+        'নির্বাচিত ভিডিও ফাইলটি খালি (0 byte) অথবা মোবাইল ব্রাউজার থেকে পড়া যাচ্ছে না। অনুগ্রহ করে File Manager থেকে ফাইলটি নির্বাচন করুন।',
+        'storage/empty-file'
+      );
+    }
+
+    const totalBytes = file.size;
     const normalizedMime = normalizeVideoMimeForStorage(file);
 
     if (file.size > MAX_FIRESTORE_CHUNKED_VIDEO_BYTES) {
-      const err = new Error(
-        `আপনার নির্বাচিত ভিডিওটির সাইজ ${formatSizeMb(file.size)}। সরাসরি আপলোডের সর্বোচ্চ সীমা ২৫০ MB (৫–১০ মিনিটের 720p/480p MP4)। ফাইলটি একটু কমপ্রেস করে নিন অথবা Google Drive ("Anyone with the link") / YouTube লিংক দিন।`
-      ) as Error & { code?: string };
-      err.code = 'storage/video-needs-storage-or-link';
-      throw err;
+      throw makeMediaError(
+        `আপনার নির্বাচিত ভিডিওটির সাইজ ${formatSizeMb(file.size)}। সরাসরি আপলোডের সর্বোচ্চ সীমা ২৫০ MB (৫–১০ মিনিটের 720p/480p MP4)। ফাইলটি একটু কমপ্রেস করে নিন অথবা Google Drive ("Anyone with the link") / YouTube লিংক দিন।`,
+        'storage/video-needs-storage-or-link'
+      );
     }
 
     // Fast single-document path for tiny clips (< 650 KB)
     if (file.size <= 650 * 1024 && (normalizedMime === 'video/mp4' || normalizedMime === 'video/webm')) {
-      onProgress({ percent: 25, bytesTransferred: Math.round(totalBytes * 0.25), totalBytes });
+      onProgress({
+        percent: 20,
+        bytesTransferred: Math.round(totalBytes * 0.2),
+        totalBytes,
+        statusText: 'ছোট ভিডিও প্রস্তুত হচ্ছে...',
+      });
       const dataUrl = await readFileAsDataUrl(file);
       if (isCancelled()) {
-        const cancelErr = new Error('Upload cancelled.') as Error & { code?: string };
-        cancelErr.code = 'storage/canceled';
-        throw cancelErr;
+        throw makeMediaError('Upload cancelled.', 'storage/canceled');
       }
       if (dataUrl.length <= 940000) {
-        onProgress({ percent: 70, bytesTransferred: Math.round(totalBytes * 0.7), totalBytes });
-        const mediaRef = doc(collection(db, 'mediaFiles'));
-        await setDocWithRetry(
+        onProgress({
+          percent: 50,
+          bytesTransferred: Math.round(totalBytes * 0.5),
+          totalBytes,
+          statusText: 'ডেটাবেসে সেভ হচ্ছে...',
+        });
+        await commitWithRetry(
           () =>
-            setDoc(mediaRef, {
-              id: mediaRef.id,
-              kind: 'video',
-              mimeType: normalizedMime,
-              sizeBytes: dataUrl.length,
-              dataUrl,
-              createdBy: auth.currentUser!.uid,
-              createdAt: serverTimestamp(),
+            JSON.stringify({
+              writes: [
+                {
+                  currentDocument: { exists: false },
+                  update: {
+                    name: firestoreDocResourcePath(`mediaFiles/${mediaId}`),
+                    fields: {
+                      id: { stringValue: mediaId },
+                      kind: { stringValue: 'video' },
+                      mimeType: { stringValue: normalizedMime },
+                      sizeBytes: { integerValue: String(dataUrl.length) },
+                      dataUrl: { stringValue: dataUrl },
+                      createdBy: { stringValue: uid },
+                    },
+                  },
+                  updateTransforms: [
+                    { fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' },
+                  ],
+                },
+              ],
             }),
-          isCancelled
+          getToken,
+          isCancelled,
+          trackAbort,
+          (loaded, total) => {
+            const pct = Math.min(98, Math.max(50, Math.round((loaded / total) * 48) + 50));
+            onProgress({
+              percent: pct,
+              bytesTransferred: Math.round((pct / 100) * totalBytes),
+              totalBytes,
+              statusText: 'ডেটাবেসে আপলোড হচ্ছে...',
+            });
+          }
         );
-        mediaDataCache.set(mediaRef.id, dataUrl);
+        mediaDataCache.set(mediaId, dataUrl);
         onProgress({ percent: 100, bytesTransferred: totalBytes, totalBytes });
-        return `${MEDIA_URL_PREFIX}${mediaRef.id}`;
+        return `${MEDIA_URL_PREFIX}${mediaId}`;
       }
     }
 
-    // Chunked binary Firestore upload for direct mobile videos (up to 250 MB / 5-10 min videos)
+    // Chunked binary Firestore upload via abortable REST commits (up to 250 MB / 5-10 min videos)
     const chunkCount = Math.max(1, Math.ceil(file.size / FIRESTORE_VIDEO_CHUNK_BYTES));
     if (chunkCount > MAX_FIRESTORE_VIDEO_CHUNKS) {
-      const err = new Error(
-        `আপনার ভিডিওটির সাইজ ${formatSizeMb(file.size)}। সরাসরি আপলোডের সীমা ২৫০ MB। অনুগ্রহ করে ছোট/কমপ্রেসড ফাইল নির্বাচন করুন অথবা Google Drive / YouTube লিংক দিন।`
-      ) as Error & { code?: string };
-      err.code = 'storage/video-needs-storage-or-link';
-      throw err;
+      throw makeMediaError(
+        `আপনার ভিডিওটির সাইজ ${formatSizeMb(file.size)}। সরাসরি আপলোডের সীমা ২৫০ MB। অনুগ্রহ করে ছোট/কমপ্রেসড ফাইল নির্বাচন করুন অথবা Google Drive / YouTube লিংক দিন।`,
+        'storage/video-needs-storage-or-link'
+      );
     }
 
-    onProgress({ percent: 2, bytesTransferred: 0, totalBytes });
-    const mediaRef = doc(collection(db, 'mediaFiles'));
-    const uid = auth.currentUser.uid;
+    onProgress({
+      percent: 1,
+      bytesTransferred: 0,
+      totalBytes,
+      statusText: `সার্ভার প্রস্তুত হচ্ছে (${chunkCount}টি খণ্ড)...`,
+    });
+
     let manifestCreated = false;
     const writtenChunks: number[] = [];
 
     try {
-      await setDocWithRetry(
+      await commitWithRetry(
         () =>
-          setDoc(mediaRef, {
-            id: mediaRef.id,
-            kind: 'video',
-            mimeType: normalizedMime,
-            sizeBytes: file.size,
-            chunkCount,
-            createdBy: uid,
-            createdAt: serverTimestamp(),
+          JSON.stringify({
+            writes: [
+              {
+                currentDocument: { exists: false },
+                update: {
+                  name: firestoreDocResourcePath(`mediaFiles/${mediaId}`),
+                  fields: {
+                    id: { stringValue: mediaId },
+                    kind: { stringValue: 'video' },
+                    mimeType: { stringValue: normalizedMime },
+                    sizeBytes: { integerValue: String(file.size) },
+                    chunkCount: { integerValue: String(chunkCount) },
+                    createdBy: { stringValue: uid },
+                  },
+                },
+                updateTransforms: [
+                  { fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' },
+                ],
+              },
+            ],
           }),
+        getToken,
         isCancelled,
-        3,
-        15000
+        trackAbort
       );
       manifestCreated = true;
-      onProgress({ percent: 3, bytesTransferred: 0, totalBytes });
 
-      let uploadedBytes = 0;
+      onProgress({
+        percent: 2,
+        bytesTransferred: 0,
+        totalBytes,
+        statusText: `আপলোড শুরু হচ্ছে (০/${chunkCount} খণ্ড)...`,
+      });
+
+      let committedBytes = 0;
+      let completedChunks = 0;
+      let nextChunkIndex = 0;
+      const inFlightBytes = new Map<number, number>();
       const concurrency = 2;
 
-      for (let startIdx = 0; startIdx < chunkCount; startIdx += concurrency) {
-        if (isCancelled()) {
-          const cancelErr = new Error('Upload cancelled.') as Error & { code?: string };
-          cancelErr.code = 'storage/canceled';
-          throw cancelErr;
+      const emitByteProgress = () => {
+        let activeLoaded = 0;
+        inFlightBytes.forEach((v) => {
+          activeLoaded += v;
+        });
+        const totalTransferred = Math.min(totalBytes, committedBytes + activeLoaded);
+        const pct = Math.min(99, Math.max(2, Math.round((totalTransferred / totalBytes) * 97) + 2));
+        onProgress({
+          percent: pct,
+          bytesTransferred: totalTransferred,
+          totalBytes,
+          statusText: `খণ্ড ${Math.min(chunkCount, completedChunks + 1)}/${chunkCount} আপলোড হচ্ছে...`,
+        });
+      };
+
+      const runWorker = async () => {
+        while (true) {
+          if (isCancelled()) {
+            throw makeMediaError('Upload cancelled.', 'storage/canceled');
+          }
+          const chunkIndex = nextChunkIndex;
+          nextChunkIndex += 1;
+          if (chunkIndex >= chunkCount) break;
+
+          const byteStart = chunkIndex * FIRESTORE_VIDEO_CHUNK_BYTES;
+          const byteEnd = Math.min(file.size, byteStart + FIRESTORE_VIDEO_CHUNK_BYTES);
+          const rawChunkLen = byteEnd - byteStart;
+          const buffer = await file.slice(byteStart, byteEnd).arrayBuffer();
+          const chunkBytes = new Uint8Array(buffer);
+          const base64Data = uint8ArrayToBase64(chunkBytes);
+
+          await commitWithRetry(
+            () =>
+              JSON.stringify({
+                writes: [
+                  {
+                    currentDocument: { exists: false },
+                    update: {
+                      name: firestoreDocResourcePath(`mediaFiles/${mediaId}/chunks/${chunkIndex}`),
+                      fields: {
+                        index: { integerValue: String(chunkIndex) },
+                        data: { bytesValue: base64Data },
+                        createdBy: { stringValue: uid },
+                      },
+                    },
+                    updateTransforms: [
+                      { fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' },
+                    ],
+                  },
+                ],
+              }),
+            getToken,
+            isCancelled,
+            trackAbort,
+            (loaded, total) => {
+              const ratio = total > 0 ? Math.min(1, loaded / total) : 0;
+              inFlightBytes.set(chunkIndex, Math.round(rawChunkLen * ratio));
+              emitByteProgress();
+            }
+          );
+
+          inFlightBytes.delete(chunkIndex);
+          writtenChunks.push(chunkIndex);
+          completedChunks += 1;
+          committedBytes = Math.min(totalBytes, committedBytes + rawChunkLen);
+          emitByteProgress();
         }
+      };
 
-        const endIdx = Math.min(chunkCount, startIdx + concurrency);
-        const batch = Array.from({ length: endIdx - startIdx }, (_, offset) => startIdx + offset);
-
-        await Promise.all(
-          batch.map(async (chunkIndex) => {
-            const byteStart = chunkIndex * FIRESTORE_VIDEO_CHUNK_BYTES;
-            const byteEnd = Math.min(file.size, byteStart + FIRESTORE_VIDEO_CHUNK_BYTES);
-            const buffer = await file.slice(byteStart, byteEnd).arrayBuffer();
-            const chunkBytes = new Uint8Array(buffer);
-
-            await setDocWithRetry(
-              () =>
-                setDoc(doc(db, 'mediaFiles', mediaRef.id, 'chunks', String(chunkIndex)), {
-                  index: chunkIndex,
-                  data: Bytes.fromUint8Array(chunkBytes),
-                  createdBy: uid,
-                  createdAt: serverTimestamp(),
-                }),
-              isCancelled
-            );
-            writtenChunks.push(chunkIndex);
-            uploadedBytes = Math.min(totalBytes, uploadedBytes + (byteEnd - byteStart));
-            const pct = Math.min(99, Math.max(3, Math.round((uploadedBytes / totalBytes) * 96) + 3));
-            onProgress({
-              percent: pct,
-              bytesTransferred: uploadedBytes,
-              totalBytes,
-            });
-          })
-        );
-      }
+      await Promise.all(
+        Array.from({ length: Math.min(concurrency, chunkCount) }, () => runWorker())
+      );
 
       if (isCancelled()) {
-        const cancelErr = new Error('Upload cancelled.') as Error & { code?: string };
-        cancelErr.code = 'storage/canceled';
-        throw cancelErr;
+        throw makeMediaError('Upload cancelled.', 'storage/canceled');
       }
 
       const objectUrl = URL.createObjectURL(file);
-      mediaDataCache.set(mediaRef.id, objectUrl);
-      onProgress({ percent: 100, bytesTransferred: totalBytes, totalBytes });
-      return `${MEDIA_URL_PREFIX}${mediaRef.id}`;
+      mediaDataCache.set(mediaId, objectUrl);
+      onProgress({
+        percent: 100,
+        bytesTransferred: totalBytes,
+        totalBytes,
+        statusText: 'আপলোড সম্পন্ন হয়েছে',
+      });
+      return `${MEDIA_URL_PREFIX}${mediaId}`;
     } catch (err) {
       if (manifestCreated) {
-        await cleanupPartialMediaChunks(mediaRef.id, writtenChunks);
+        void cleanupPartialMediaChunks(mediaId, writtenChunks, cachedToken).catch(() => {});
       }
       throw err;
     }
   }
 
-  onProgress({ percent: 20, bytesTransferred: Math.round(totalBytes * 0.2), totalBytes });
+  const totalBytes = file.size || 1;
+  onProgress({
+    percent: 20,
+    bytesTransferred: Math.round(totalBytes * 0.2),
+    totalBytes,
+    statusText: 'ছবি অপটিমাইজ হচ্ছে...',
+  });
   const { dataUrl, mimeType } = await compressImageToDataUrl(file);
   if (isCancelled()) {
-    const cancelErr = new Error('Upload cancelled.') as Error & { code?: string };
-    cancelErr.code = 'storage/canceled';
-    throw cancelErr;
+    throw makeMediaError('Upload cancelled.', 'storage/canceled');
   }
 
-  onProgress({ percent: 68, bytesTransferred: Math.round(totalBytes * 0.68), totalBytes });
-  const mediaRef = doc(collection(db, 'mediaFiles'));
-  await setDoc(mediaRef, {
-    id: mediaRef.id,
-    kind: 'image',
-    mimeType,
-    sizeBytes: dataUrl.length,
-    dataUrl,
-    createdBy: auth.currentUser.uid,
-    createdAt: serverTimestamp(),
+  onProgress({
+    percent: 60,
+    bytesTransferred: Math.round(totalBytes * 0.6),
+    totalBytes,
+    statusText: 'ছবি আপলোড হচ্ছে...',
   });
-  mediaDataCache.set(mediaRef.id, dataUrl);
+
+  await commitWithRetry(
+    () =>
+      JSON.stringify({
+        writes: [
+          {
+            currentDocument: { exists: false },
+            update: {
+              name: firestoreDocResourcePath(`mediaFiles/${mediaId}`),
+              fields: {
+                id: { stringValue: mediaId },
+                kind: { stringValue: 'image' },
+                mimeType: { stringValue: mimeType },
+                sizeBytes: { integerValue: String(dataUrl.length) },
+                dataUrl: { stringValue: dataUrl },
+                createdBy: { stringValue: uid },
+              },
+            },
+            updateTransforms: [{ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' }],
+          },
+        ],
+      }),
+    getToken,
+    isCancelled,
+    trackAbort
+  );
+
+  mediaDataCache.set(mediaId, dataUrl);
   onProgress({ percent: 100, bytesTransferred: totalBytes, totalBytes });
-  return `${MEDIA_URL_PREFIX}${mediaRef.id}`;
+  return `${MEDIA_URL_PREFIX}${mediaId}`;
 }
 
 export function startStorageUpload(
@@ -633,7 +1042,9 @@ export function startStorageUpload(
   onProgress: (info: UploadProgressInfo) => void
 ): CancellableUpload {
   let uploadTask: UploadTask | null = null;
+  let firestoreAbort: (() => void) | null = null;
   let cancelledManually = false;
+  let fellBackToFirestore = false;
   let stallTimer: ReturnType<typeof setTimeout> | null = null;
 
   const clearStallTimer = () => {
@@ -643,6 +1054,17 @@ export function startStorageUpload(
     }
   };
 
+  const runFirestoreUpload = () =>
+    uploadToFirestoreMediaCollection(
+      file,
+      kind,
+      onProgress,
+      () => cancelledManually,
+      (abortFn) => {
+        firestoreAbort = abortFn;
+      }
+    );
+
   const promise = new Promise<string>((resolve, reject) => {
     if (!auth.currentUser) {
       reject(new Error('আপলোড করার জন্য অনুগ্রহ করে এডমিন অ্যাকাউন্টে লগইন করুন।'));
@@ -650,16 +1072,14 @@ export function startStorageUpload(
     }
 
     void checkStorageBucketStatus().then(async (bucketStatus) => {
-      if (cancelledManually) return;
+      if (cancelledManually) {
+        reject(makeMediaError('Upload cancelled.', 'storage/canceled'));
+        return;
+      }
 
-      if (bucketStatus === 'not-activated') {
+      if (bucketStatus !== 'ready') {
         try {
-          const mediaRefUrl = await uploadToFirestoreMediaCollection(
-            file,
-            kind,
-            onProgress,
-            () => cancelledManually
-          );
+          const mediaRefUrl = await runFirestoreUpload();
           resolve(mediaRefUrl);
         } catch (fallbackErr) {
           reject(fallbackErr);
@@ -680,23 +1100,19 @@ export function startStorageUpload(
       let hasProgressed = false;
       stallTimer = setTimeout(() => {
         if (!hasProgressed && uploadTask && !cancelledManually) {
-          uploadTask.cancel();
+          fellBackToFirestore = true;
+          const taskToCancel = uploadTask;
           uploadTask = null;
-          cachedBucketStatus = { status: 'not-activated', checkedAt: Date.now() };
-          void uploadToFirestoreMediaCollection(
-            file,
-            kind,
-            onProgress,
-            () => cancelledManually
-          )
-            .then(resolve)
-            .catch(reject);
+          taskToCancel.cancel();
+          writePersistedBucketStatus('not-activated');
+          void runFirestoreUpload().then(resolve).catch(reject);
         }
-      }, 10000);
+      }, 8000);
 
       uploadTask.on(
         'state_changed',
         (snapshot) => {
+          if (fellBackToFirestore) return;
           if (snapshot.bytesTransferred > 0) {
             hasProgressed = true;
             clearStallTimer();
@@ -711,6 +1127,7 @@ export function startStorageUpload(
         },
         (error) => {
           clearStallTimer();
+          if (fellBackToFirestore) return;
           if (cancelledManually) {
             reject(error);
             return;
@@ -722,21 +1139,16 @@ export function startStorageUpload(
             code.includes('retry-limit-exceeded') ||
             code.includes('unknown')
           ) {
-            cachedBucketStatus = { status: 'not-activated', checkedAt: Date.now() };
-            void uploadToFirestoreMediaCollection(
-              file,
-              kind,
-              onProgress,
-              () => cancelledManually
-            )
-              .then(resolve)
-              .catch(reject);
+            fellBackToFirestore = true;
+            writePersistedBucketStatus('not-activated');
+            void runFirestoreUpload().then(resolve).catch(reject);
             return;
           }
           reject(error);
         },
         async () => {
           clearStallTimer();
+          if (fellBackToFirestore) return;
           try {
             if (!uploadTask) {
               reject(new Error('Upload task missing.'));
@@ -759,6 +1171,9 @@ export function startStorageUpload(
       clearStallTimer();
       if (uploadTask) {
         uploadTask.cancel();
+      }
+      if (firestoreAbort) {
+        firestoreAbort();
       }
     },
   };
@@ -895,14 +1310,13 @@ export function isStoragePermissionError(err: unknown): boolean {
   const code = (err as { code?: string })?.code || '';
   const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
   return (
-    code.includes('unauthorized') ||
-    code.includes('unauthenticated') ||
-    code.includes('bucket-not-found') ||
-    code.includes('project-not-found') ||
+    code === 'storage/unauthorized' ||
+    code === 'storage/unauthenticated' ||
+    code === 'storage/bucket-not-found' ||
+    code === 'storage/project-not-found' ||
     msg.includes('storage/unauthorized') ||
     msg.includes('storage/bucket-not-found') ||
-    msg.includes('not activated') ||
-    msg.includes('permission denied')
+    msg.includes('not activated')
   );
 }
 

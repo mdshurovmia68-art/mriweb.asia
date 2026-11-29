@@ -183,6 +183,9 @@ export function AdminPanel({
     totalBytes: 0,
   });
   const [uploadError, setUploadError] = useState('');
+  const [uploadErrorTarget, setUploadErrorTarget] = useState<'intro' | 'thumbnail' | number | null>(
+    null
+  );
   const [needsStorageGuide, setNeedsStorageGuide] = useState(false);
   const [copiedRules, setCopiedRules] = useState(false);
   const [storageStatus, setStorageStatus] = useState<'checking' | StorageBucketStatus>('checking');
@@ -468,6 +471,7 @@ export function AdminPanel({
     setFormError('');
     setFormSuccess('');
     setUploadError('');
+    setUploadErrorTarget(null);
     setNeedsStorageGuide(false);
   };
 
@@ -499,6 +503,7 @@ export function AdminPanel({
     setFormError('');
     setFormSuccess('');
     setUploadError('');
+    setUploadErrorTarget(null);
     setNeedsStorageGuide(false);
     setShowForm(true);
     setTimeout(() => {
@@ -536,24 +541,29 @@ export function AdminPanel({
   };
 
   const handleCancelActiveUpload = () => {
+    const cancelledTarget = uploadingTarget;
     activeUploadCancelRef.current?.();
     activeUploadCancelRef.current = null;
     setUploadingTarget(null);
     setUploadProgressInfo({ percent: 0, bytesTransferred: 0, totalBytes: 0 });
+    setUploadErrorTarget(cancelledTarget);
     setUploadError('আপলোড বাতিল করা হয়েছে।');
   };
 
   const handleCourseThumbnailUpload = async (file: File | undefined) => {
     if (!file) return;
     setUploadError('');
+    setUploadErrorTarget(null);
     setFormSuccess('');
     setNeedsStorageGuide(false);
 
     if (!isValidImageFile(file)) {
+      setUploadErrorTarget('thumbnail');
       setUploadError('অনুগ্রহ করে একটি বৈধ ছবি ফাইল (JPG, PNG, WebP) নির্বাচন করুন।');
       return;
     }
     if (file.size > 15 * 1024 * 1024) {
+      setUploadErrorTarget('thumbnail');
       setUploadError('ছবির সাইজ সর্বোচ্চ ১৫ MB হতে পারবে।');
       return;
     }
@@ -586,6 +596,7 @@ export function AdminPanel({
       }
     } catch (err) {
       const code = (err as { code?: string })?.code || '';
+      setUploadErrorTarget('thumbnail');
       if (code === 'storage/canceled') {
         setUploadError('থাম্বনেইল আপলোড বাতিল করা হয়েছে।');
       } else if (isStoragePermissionError(err)) {
@@ -631,14 +642,17 @@ export function AdminPanel({
   const handleVideoUpload = async (file: File | undefined, target: 'intro' | number) => {
     if (!file) return;
     setUploadError('');
+    setUploadErrorTarget(null);
     setFormSuccess('');
     setNeedsStorageGuide(false);
 
     if (!isValidVideoFile(file)) {
+      setUploadErrorTarget(target);
       setUploadError('অনুগ্রহ করে একটি বৈধ ভিডিও ফাইল (MP4, WebM, MOV) নির্বাচন করুন।');
       return;
     }
     if (file.size > 500 * 1024 * 1024) {
+      setUploadErrorTarget(target);
       setUploadError('ভিডিও ফাইলের সাইজ সর্বোচ্চ ৫০০ MB হতে পারবে।');
       return;
     }
@@ -709,6 +723,7 @@ export function AdminPanel({
       }
     } catch (err) {
       const code = (err as { code?: string })?.code || '';
+      setUploadErrorTarget(target);
       if (code === 'storage/canceled') {
         setUploadError('ভিডিও আপলোড বাতিল করা হয়েছে।');
       } else if (code === 'storage/video-needs-storage-or-link') {
@@ -721,7 +736,9 @@ export function AdminPanel({
       } else if (isStoragePermissionError(err)) {
         setNeedsStorageGuide(true);
         setUploadError(
-          'বড় MP4 ভিডিও সরাসরি হোস্ট করতে Firebase Storage চালু করুন অথবা ভিডিও বক্সে Google Drive / YouTube লিংক দিন।'
+          `মিডিয়া আপলোড ত্রুটি (${code || 'permission'}): ${
+            err instanceof Error ? err.message : 'অনুমতি যাচাই ব্যর্থ হয়েছে। আবার লগইন করে চেষ্টা করুন।'
+          }`
         );
       } else {
         setUploadError(
@@ -1923,6 +1940,9 @@ export function AdminPanel({
                         type="file"
                         accept="image/jpeg,image/png,image/webp,image/*"
                         disabled={uploadingTarget !== null}
+                        onClick={(e) => {
+                          e.currentTarget.value = '';
+                        }}
                         onChange={(e) => {
                           const inputEl = e.currentTarget;
                           const file = inputEl.files?.[0];
@@ -1964,6 +1984,7 @@ export function AdminPanel({
                         <span>
                           {formatBytes(uploadProgressInfo.bytesTransferred)} /{' '}
                           {formatBytes(uploadProgressInfo.totalBytes)}
+                          {uploadProgressInfo.statusText ? ` · ${uploadProgressInfo.statusText}` : ''}
                         </span>
                         <span className="font-semibold">{uploadProgressInfo.percent}%</span>
                       </div>
@@ -1973,6 +1994,12 @@ export function AdminPanel({
                           style={{ width: `${uploadProgressInfo.percent}%` }}
                         />
                       </div>
+                    </div>
+                  )}
+
+                  {uploadError && uploadErrorTarget === 'thumbnail' && (
+                    <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800">
+                      {uploadError}
                     </div>
                   )}
 
@@ -2202,8 +2229,11 @@ export function AdminPanel({
                       </span>
                       <input
                         type="file"
-                        accept="video/mp4,video/webm,video/quicktime,video/*,.mp4,.mov,.webm,.m4v,.3gp"
+                        accept="video/*,.mp4,.mov,.webm,.m4v,.mkv,.3gp"
                         disabled={uploadingTarget !== null}
+                        onClick={(e) => {
+                          e.currentTarget.value = '';
+                        }}
                         onChange={(e) => {
                           const inputEl = e.currentTarget;
                           const file = inputEl.files?.[0];
@@ -2241,12 +2271,13 @@ export function AdminPanel({
 
                 {uploadingTarget === 'intro' && (
                   <div className="space-y-1.5">
-                    <div className="flex items-center justify-between text-xs font-mono tabular-nums text-[#141416]">
-                      <span>
+                    <div className="flex items-center justify-between gap-2 text-xs font-mono tabular-nums text-[#141416]">
+                      <span className="truncate">
                         {formatBytes(uploadProgressInfo.bytesTransferred)} /{' '}
                         {formatBytes(uploadProgressInfo.totalBytes)}
+                        {uploadProgressInfo.statusText ? ` · ${uploadProgressInfo.statusText}` : ''}
                       </span>
-                      <span className="font-semibold">{uploadProgressInfo.percent}%</span>
+                      <span className="font-semibold shrink-0">{uploadProgressInfo.percent}%</span>
                     </div>
                     <div className="w-full h-2 bg-black/10 rounded-full overflow-hidden">
                       <div
@@ -2254,6 +2285,12 @@ export function AdminPanel({
                         style={{ width: `${uploadProgressInfo.percent}%` }}
                       />
                     </div>
+                  </div>
+                )}
+
+                {uploadError && uploadErrorTarget === 'intro' && (
+                  <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800">
+                    {uploadError}
                   </div>
                 )}
 
@@ -2413,8 +2450,11 @@ export function AdminPanel({
                             </span>
                             <input
                               type="file"
-                              accept="video/mp4,video/webm,video/quicktime,video/*,.mp4,.mov,.webm,.m4v,.3gp"
+                              accept="video/*,.mp4,.mov,.webm,.m4v,.mkv,.3gp"
                               disabled={uploadingTarget !== null}
+                              onClick={(e) => {
+                                e.currentTarget.value = '';
+                              }}
                               onChange={(e) => {
                                 const inputEl = e.currentTarget;
                                 const file = inputEl.files?.[0];
@@ -2452,18 +2492,29 @@ export function AdminPanel({
 
                       {uploadingTarget === idx && (
                         <div className="sm:pl-16 space-y-1.5">
-                          <div className="flex items-center justify-between text-xs font-mono tabular-nums text-[#141416]">
-                            <span>
+                          <div className="flex items-center justify-between gap-2 text-xs font-mono tabular-nums text-[#141416]">
+                            <span className="truncate">
                               {formatBytes(uploadProgressInfo.bytesTransferred)} /{' '}
                               {formatBytes(uploadProgressInfo.totalBytes)}
+                              {uploadProgressInfo.statusText
+                                ? ` · ${uploadProgressInfo.statusText}`
+                                : ''}
                             </span>
-                            <span className="font-semibold">{uploadProgressInfo.percent}%</span>
+                            <span className="font-semibold shrink-0">{uploadProgressInfo.percent}%</span>
                           </div>
                           <div className="h-2 bg-black/10 rounded-full overflow-hidden">
                             <div
                               className="h-full bg-[#141416] transition-all duration-150"
                               style={{ width: `${uploadProgressInfo.percent}%` }}
                             />
+                          </div>
+                        </div>
+                      )}
+
+                      {uploadError && uploadErrorTarget === idx && (
+                        <div className="sm:pl-16">
+                          <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800">
+                            {uploadError}
                           </div>
                         </div>
                       )}
