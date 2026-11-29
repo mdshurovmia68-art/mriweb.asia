@@ -285,7 +285,7 @@ export function AdminPanel({
   // Homepage Poster State
   const [posterUrl, setPosterUrl] = useState(sitePoster?.imageUrl || DEFAULT_HERO_POSTER);
   const [posterTitle, setPosterTitle] = useState(
-    sitePoster?.title || 'M.R.I Exparte আধুনিক স্টুডিও ও লার্নিং ডেস্ক'
+    sitePoster?.title || 'M.R.I WEB আধুনিক স্টুডিও ও লার্নিং ডেস্ক'
   );
   const [posterUploading, setPosterUploading] = useState(false);
   const [posterUploadInfo, setPosterUploadInfo] = useState<UploadProgressInfo>({
@@ -310,7 +310,7 @@ export function AdminPanel({
   useEffect(() => {
     if (sitePoster) {
       setPosterUrl(sitePoster.imageUrl);
-      setPosterTitle(sitePoster.title || 'M.R.I Exparte হোমপেজ পোস্টার');
+      setPosterTitle(sitePoster.title || 'M.R.I WEB হোমপেজ পোস্টার');
     }
   }, [sitePoster]);
 
@@ -1212,7 +1212,7 @@ export function AdminPanel({
       setPosterUrl(url);
 
       // Immediately save real Download URL to Firestore
-      const cleanTitle = (posterTitle.trim() || 'M.R.I Exparte হোমপেজ পোস্টার').slice(0, 120);
+      const cleanTitle = (posterTitle.trim() || 'M.R.I WEB হোমপেজ পোস্টার').slice(0, 120);
       await setDoc(doc(db, 'siteSettings', 'homepage'), {
         imageUrl: url,
         title: cleanTitle,
@@ -1244,7 +1244,7 @@ export function AdminPanel({
     setPosterError('');
     setPosterSuccess('');
     const cleanUrl = posterUrl.trim().slice(0, 1000);
-    const cleanTitle = (posterTitle.trim() || 'M.R.I Exparte হোমপেজ পোস্টার').slice(0, 120);
+    const cleanTitle = (posterTitle.trim() || 'M.R.I WEB হোমপেজ পোস্টার').slice(0, 120);
 
     if (!cleanUrl) {
       setPosterError('পোস্টারের ছবি আপলোড করুন অথবা ছবির URL দিন।');
@@ -1277,12 +1277,12 @@ export function AdminPanel({
       }
       await setDoc(doc(db, 'siteSettings', 'homepage'), {
         imageUrl: DEFAULT_HERO_POSTER,
-        title: 'M.R.I Exparte আধুনিক স্টুডিও ও লার্নিং ডেস্ক',
+        title: 'M.R.I WEB আধুনিক স্টুডিও ও লার্নিং ডেস্ক',
         updatedBy: user.uid,
         updatedAt: serverTimestamp(),
       });
       setPosterUrl(DEFAULT_HERO_POSTER);
-      setPosterTitle('M.R.I Exparte আধুনিক স্টুডিও ও লার্নিং ডেস্ক');
+      setPosterTitle('M.R.I WEB আধুনিক স্টুডিও ও লার্নিং ডেস্ক');
       setPosterSuccess('ডিফল্ট পোস্টার পুনরায় সেট করা হয়েছে।');
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, 'siteSettings/homepage');
@@ -3812,7 +3812,7 @@ export function AdminPanel({
                     maxLength={120}
                     value={posterTitle}
                     onChange={(e) => setPosterTitle(e.target.value)}
-                    placeholder="M.R.I Exparte প্রিমিয়াম কোর্স প্ল্যাটফর্ম"
+                    placeholder="M.R.I WEB প্রিমিয়াম কোর্স প্ল্যাটফর্ম"
                     className="w-full px-3.5 py-2 border border-black/15 rounded-lg text-sm"
                   />
                 </div>

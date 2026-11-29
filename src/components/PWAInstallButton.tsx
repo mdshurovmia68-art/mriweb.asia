@@ -35,7 +35,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ variant = 'h
           type="button"
           onClick={() => void handleClick()}
           className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-black/15 bg-white text-xs font-medium text-[#141416] hover:bg-black/5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-          title="M.R.I Exparte অ্যাপ ইনস্টল করুন"
+          title="M.R.I WEB অ্যাপ ইনস্টল করুন"
         >
           <Download className="w-3.5 h-3.5" />
           <span className="hidden xs:inline sm:inline">অ্যাপ ইনস্টল</span>
@@ -72,13 +72,13 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ variant = 'h
             <div className="flex items-center gap-3 mb-3">
               <img
                 src="/logo.png"
-                alt="M.R.I Exparte Logo"
+                alt="M.R.I WEB Logo"
                 className="w-11 h-11 rounded-xl object-contain shrink-0"
               />
               <div>
                 <p className="text-[11px] font-medium text-[#52525B]">হোম স্ক্রিন অ্যাপ</p>
                 <h3 id="pwa-guide-title" className="text-lg font-semibold text-[#141416]">
-                  M.R.I Exparte ইনস্টল
+                  M.R.I WEB ইনস্টল
                 </h3>
               </div>
             </div>

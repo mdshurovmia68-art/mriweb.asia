@@ -462,10 +462,10 @@ function MainApp() {
           >
             <img
               src="/logo.png"
-              alt="M.R.I Exparte Logo"
+              alt="M.R.I WEB Logo"
               className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg object-contain shrink-0"
             />
-            <span>M.R.I Exparte</span>
+            <span>M.R.I WEB</span>
           </button>
 
           {/* Zone 2: Clean Text Nav Links */}
@@ -573,7 +573,7 @@ function MainApp() {
           const heroImageAlt =
             activeDailyPost?.title ||
             sitePoster?.title ||
-            'M.R.I Exparte আধুনিক স্টুডিও ও লার্নিং ডেস্ক';
+            'M.R.I WEB আধুনিক স্টুডিও ও লার্নিং ডেস্ক';
 
           return (
         <section className="py-12 lg:py-16">
@@ -581,7 +581,7 @@ function MainApp() {
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-stretch">
               <div className="lg:col-span-6 flex flex-col justify-center py-2">
                 <p className="text-xs font-medium text-[#52525B] mb-4">
-                  M.R.I Exparte · এক্সক্লুসিভ অনলাইন কোর্স প্ল্যাটফর্ম
+                  M.R.I WEB · এক্সক্লুসিভ অনলাইন কোর্স প্ল্যাটফর্ম
                 </p>
                 <h1 className="text-[clamp(2.15rem,4vw,3.4rem)] font-bold text-[#141416] leading-[1.18] tracking-tight mb-5 [text-wrap:balance]">
                   {heroTitle}
@@ -938,10 +938,10 @@ function MainApp() {
           <div className="flex items-center gap-2">
             <img
               src="/logo.png"
-              alt="M.R.I Exparte Logo"
+              alt="M.R.I WEB Logo"
               className="w-6 h-6 rounded-md object-contain shrink-0"
             />
-            <span className="font-display font-semibold text-[#141416]">M.R.I Exparte</span>
+            <span className="font-display font-semibold text-[#141416]">M.R.I WEB</span>
             <span className="mx-1">·</span>
             <a
               href={SITE_DOMAIN}

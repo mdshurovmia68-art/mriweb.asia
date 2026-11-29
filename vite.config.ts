@@ -17,8 +17,8 @@ export default defineConfig(() => {
         manifestFilename: 'manifest.json',
         manifest: {
           id: '/',
-          name: 'M.R.I Exparte',
-          short_name: 'MRI Exparte',
+          name: 'M.R.I WEB',
+          short_name: 'M.R.I WEB',
           description:
             'ডায়মন্ড, গোল্ড ও প্লাটিনাম ক্যাটাগরির প্রিমিয়াম অনলাইন কোর্স এবং মেন্টরশিপ প্ল্যাটফর্ম।',
           theme_color: '#141416',

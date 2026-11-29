@@ -59,7 +59,7 @@ export function AuthModal({ isOpen, onClose }: AuthModalProps) {
         <div className="mb-6 flex items-center gap-3.5">
           <img
             src="/logo.png"
-            alt="M.R.I Exparte Logo"
+            alt="M.R.I WEB Logo"
             className="w-12 h-12 rounded-xl object-contain shrink-0"
           />
           <div>
