@@ -558,7 +558,7 @@
         },
         "sizeBytes": {
           "type": "number",
-          "description": "Original or encoded payload byte length"
+          "description": "Original or encoded payload byte length (up to 250 MB for chunked videos)"
         },
         "dataUrl": {
           "type": "string",
@@ -568,7 +568,7 @@
         },
         "chunkCount": {
           "type": "number",
-          "description": "Number of binary chunks stored in the chunks subcollection for direct video uploads"
+          "description": "Number of binary chunks (1 to 1024) stored in the chunks subcollection for direct video uploads"
         },
         "createdBy": {
           "type": "string",

@@ -7,7 +7,7 @@ import {
   doc,
   getDoc,
   getDocFromServer,
-  getFirestore,
+  initializeFirestore,
   serverTimestamp,
   setDoc,
 } from 'firebase/firestore';
@@ -22,7 +22,11 @@ import {
 import firebaseConfig from '../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const db = initializeFirestore(
+  app,
+  { experimentalAutoDetectLongPolling: true },
+  firebaseConfig.firestoreDatabaseId
+);
 export const auth = getAuth(app);
 export const storage = getStorage(app);
 
@@ -54,21 +58,26 @@ let cachedBucketStatus: { status: StorageBucketStatus; checkedAt: number } | nul
 
 export async function checkStorageBucketStatus(force = false): Promise<StorageBucketStatus> {
   if (!FIREBASE_STORAGE_BUCKET) return 'not-activated';
-  if (!force && cachedBucketStatus && Date.now() - cachedBucketStatus.checkedAt < 30000) {
+  const ttl = cachedBucketStatus?.status === 'not-activated' ? 300000 : 30000;
+  if (!force && cachedBucketStatus && Date.now() - cachedBucketStatus.checkedAt < ttl) {
     return cachedBucketStatus.status;
   }
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timeoutId = controller ? setTimeout(() => controller.abort(), 4000) : null;
   try {
     const res = await fetch(
       `https://firebasestorage.googleapis.com/v0/b/${encodeURIComponent(
         FIREBASE_STORAGE_BUCKET
       )}/o?maxResults=1`,
-      { method: 'GET' }
+      { method: 'GET', signal: controller?.signal }
     );
     const status: StorageBucketStatus = res.status === 404 ? 'not-activated' : 'ready';
     cachedBucketStatus = { status, checkedAt: Date.now() };
     return status;
   } catch {
-    return 'unknown';
+    return cachedBucketStatus?.status ?? 'unknown';
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
   }
 }
 
@@ -218,7 +227,7 @@ export async function resolveMediaDataUrl(
       const chunkCount = typeof data?.chunkCount === 'number' ? data.chunkCount : 0;
       if (chunkCount > 0) {
         const parts: Uint8Array[] = new Array(chunkCount);
-        const batchSize = 4;
+        const batchSize = 8;
         let completedChunks = 0;
         for (let start = 0; start < chunkCount; start += batchSize) {
           const end = Math.min(chunkCount, start + batchSize);
@@ -363,8 +372,10 @@ function readFileAsDataUrl(file: File): Promise<string> {
   });
 }
 
-const FIRESTORE_VIDEO_CHUNK_BYTES = 700 * 1024;
-const MAX_FIRESTORE_CHUNKED_VIDEO_BYTES = 50 * 1024 * 1024;
+const FIRESTORE_VIDEO_CHUNK_BYTES = 256 * 1024;
+const MAX_FIRESTORE_CHUNKED_VIDEO_BYTES = 250 * 1024 * 1024;
+const MAX_FIRESTORE_VIDEO_CHUNKS = 1024;
+const FIRESTORE_WRITE_TIMEOUT_MS = 25000;
 
 function normalizeVideoMimeForStorage(file: File): 'video/mp4' | 'video/webm' | 'video/quicktime' {
   const inferred = inferContentType(file, 'video').toLowerCase();
@@ -373,11 +384,73 @@ function normalizeVideoMimeForStorage(file: File): 'video/mp4' | 'video/webm' | 
   return 'video/mp4';
 }
 
+function formatSizeMb(bytes: number): string {
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, timeoutMessage: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      const err = new Error(timeoutMessage) as Error & { code?: string };
+      err.code = 'storage/write-timeout';
+      reject(err);
+    }, timeoutMs);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
+async function setDocWithRetry(
+  writeFn: () => Promise<void>,
+  isCancelled: () => boolean,
+  attempts = 4,
+  timeoutMs = FIRESTORE_WRITE_TIMEOUT_MS
+): Promise<void> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    if (isCancelled()) {
+      const cancelErr = new Error('Upload cancelled.') as Error & { code?: string };
+      cancelErr.code = 'storage/canceled';
+      throw cancelErr;
+    }
+    try {
+      await withTimeout(
+        writeFn(),
+        timeoutMs,
+        'ইন্টারনেট স্পিড অত্যন্ত ধীর বা সংযোগ বিচ্ছিন্ন হয়েছে। ভালো 4G/Wi-Fi সংযোগে আবার চেষ্টা করুন অথবা Google Drive / YouTube লিংক দিন।'
+      );
+      return;
+    } catch (err) {
+      lastError = err;
+      const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+      // Do not retry deterministic permission or invalid-argument errors
+      if (msg.includes('permission') || msg.includes('invalid-argument')) {
+        throw err;
+      }
+      if (attempt < attempts - 1) {
+        await new Promise((r) => setTimeout(r, 600 * (attempt + 1)));
+      }
+    }
+  }
+  throw lastError;
+}
+
 async function cleanupPartialMediaChunks(mediaId: string, chunkIndices: number[]) {
-  const ops: Promise<unknown>[] = chunkIndices.map((idx) =>
-    deleteDoc(doc(db, 'mediaFiles', mediaId, 'chunks', String(idx)))
-  );
-  await Promise.allSettled(ops);
+  const batchSize = 10;
+  for (let i = 0; i < chunkIndices.length; i += batchSize) {
+    const slice = chunkIndices.slice(i, i + batchSize);
+    await Promise.allSettled(
+      slice.map((idx) => deleteDoc(doc(db, 'mediaFiles', mediaId, 'chunks', String(idx))))
+    );
+  }
   await Promise.allSettled([deleteDoc(doc(db, 'mediaFiles', mediaId))]);
 }
 
@@ -397,7 +470,7 @@ async function uploadToFirestoreMediaCollection(
 
     if (file.size > MAX_FIRESTORE_CHUNKED_VIDEO_BYTES) {
       const err = new Error(
-        'সরাসরি আপলোডের জন্য ভিডিও ফাইল সর্বোচ্চ ৫০ MB হতে পারবে। ৫০ MB-এর বড় ভিডিওর জন্য Firebase Storage চালু করুন অথবা Google Drive ("Anyone with the link") / YouTube লিংক দিন।'
+        `আপনার নির্বাচিত ভিডিওটির সাইজ ${formatSizeMb(file.size)}। সরাসরি আপলোডের সর্বোচ্চ সীমা ২৫০ MB (৫–১০ মিনিটের 720p/480p MP4)। ফাইলটি একটু কমপ্রেস করে নিন অথবা Google Drive ("Anyone with the link") / YouTube লিংক দিন।`
       ) as Error & { code?: string };
       err.code = 'storage/video-needs-storage-or-link';
       throw err;
@@ -415,26 +488,30 @@ async function uploadToFirestoreMediaCollection(
       if (dataUrl.length <= 940000) {
         onProgress({ percent: 70, bytesTransferred: Math.round(totalBytes * 0.7), totalBytes });
         const mediaRef = doc(collection(db, 'mediaFiles'));
-        await setDoc(mediaRef, {
-          id: mediaRef.id,
-          kind: 'video',
-          mimeType: normalizedMime,
-          sizeBytes: dataUrl.length,
-          dataUrl,
-          createdBy: auth.currentUser.uid,
-          createdAt: serverTimestamp(),
-        });
+        await setDocWithRetry(
+          () =>
+            setDoc(mediaRef, {
+              id: mediaRef.id,
+              kind: 'video',
+              mimeType: normalizedMime,
+              sizeBytes: dataUrl.length,
+              dataUrl,
+              createdBy: auth.currentUser!.uid,
+              createdAt: serverTimestamp(),
+            }),
+          isCancelled
+        );
         mediaDataCache.set(mediaRef.id, dataUrl);
         onProgress({ percent: 100, bytesTransferred: totalBytes, totalBytes });
         return `${MEDIA_URL_PREFIX}${mediaRef.id}`;
       }
     }
 
-    // Chunked binary Firestore upload for direct mobile videos (up to 50 MB)
+    // Chunked binary Firestore upload for direct mobile videos (up to 250 MB / 5-10 min videos)
     const chunkCount = Math.max(1, Math.ceil(file.size / FIRESTORE_VIDEO_CHUNK_BYTES));
-    if (chunkCount > 80) {
+    if (chunkCount > MAX_FIRESTORE_VIDEO_CHUNKS) {
       const err = new Error(
-        'ভিডিও ফাইলটি ৫০ MB-এর চেয়ে বড়। অনুগ্রহ করে ছোট ফাইল নির্বাচন করুন অথবা Google Drive / YouTube লিংক দিন।'
+        `আপনার ভিডিওটির সাইজ ${formatSizeMb(file.size)}। সরাসরি আপলোডের সীমা ২৫০ MB। অনুগ্রহ করে ছোট/কমপ্রেসড ফাইল নির্বাচন করুন অথবা Google Drive / YouTube লিংক দিন।`
       ) as Error & { code?: string };
       err.code = 'storage/video-needs-storage-or-link';
       throw err;
@@ -447,16 +524,23 @@ async function uploadToFirestoreMediaCollection(
     const writtenChunks: number[] = [];
 
     try {
-      await setDoc(mediaRef, {
-        id: mediaRef.id,
-        kind: 'video',
-        mimeType: normalizedMime,
-        sizeBytes: file.size,
-        chunkCount,
-        createdBy: uid,
-        createdAt: serverTimestamp(),
-      });
+      await setDocWithRetry(
+        () =>
+          setDoc(mediaRef, {
+            id: mediaRef.id,
+            kind: 'video',
+            mimeType: normalizedMime,
+            sizeBytes: file.size,
+            chunkCount,
+            createdBy: uid,
+            createdAt: serverTimestamp(),
+          }),
+        isCancelled,
+        3,
+        15000
+      );
       manifestCreated = true;
+      onProgress({ percent: 3, bytesTransferred: 0, totalBytes });
 
       let uploadedBytes = 0;
       const concurrency = 2;
@@ -476,22 +560,21 @@ async function uploadToFirestoreMediaCollection(
             const byteStart = chunkIndex * FIRESTORE_VIDEO_CHUNK_BYTES;
             const byteEnd = Math.min(file.size, byteStart + FIRESTORE_VIDEO_CHUNK_BYTES);
             const buffer = await file.slice(byteStart, byteEnd).arrayBuffer();
+            const chunkBytes = new Uint8Array(buffer);
 
-            if (isCancelled()) {
-              const cancelErr = new Error('Upload cancelled.') as Error & { code?: string };
-              cancelErr.code = 'storage/canceled';
-              throw cancelErr;
-            }
-
-            await setDoc(doc(db, 'mediaFiles', mediaRef.id, 'chunks', String(chunkIndex)), {
-              index: chunkIndex,
-              data: Bytes.fromUint8Array(new Uint8Array(buffer)),
-              createdBy: uid,
-              createdAt: serverTimestamp(),
-            });
+            await setDocWithRetry(
+              () =>
+                setDoc(doc(db, 'mediaFiles', mediaRef.id, 'chunks', String(chunkIndex)), {
+                  index: chunkIndex,
+                  data: Bytes.fromUint8Array(chunkBytes),
+                  createdBy: uid,
+                  createdAt: serverTimestamp(),
+                }),
+              isCancelled
+            );
             writtenChunks.push(chunkIndex);
             uploadedBytes = Math.min(totalBytes, uploadedBytes + (byteEnd - byteStart));
-            const pct = Math.min(99, Math.max(3, Math.round((uploadedBytes / totalBytes) * 98) + 1));
+            const pct = Math.min(99, Math.max(3, Math.round((uploadedBytes / totalBytes) * 96) + 3));
             onProgress({
               percent: pct,
               bytesTransferred: uploadedBytes,

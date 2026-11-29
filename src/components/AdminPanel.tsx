@@ -712,11 +712,11 @@ export function AdminPanel({
       if (code === 'storage/canceled') {
         setUploadError('ভিডিও আপলোড বাতিল করা হয়েছে।');
       } else if (code === 'storage/video-needs-storage-or-link') {
-        setNeedsStorageGuide(true);
+        setNeedsStorageGuide(false);
         setUploadError(
           err instanceof Error
             ? err.message
-            : 'বড় MP4 ভিডিওর জন্য Google Drive ("Anyone with the link") বা YouTube লিংক ব্যবহার করুন।'
+            : 'ভিডিও ফাইলটি ২৫০ MB-এর বেশি হলে একটু কমপ্রেস করে নিন অথবা Google Drive / YouTube লিংক ব্যবহার করুন।'
         );
       } else if (isStoragePermissionError(err)) {
         setNeedsStorageGuide(true);
@@ -2164,7 +2164,7 @@ export function AdminPanel({
                       </span>
                     </h4>
                     <p className="text-xs text-[#52525B] mt-0.5">
-                      মোবাইলের Gallery বা File Manager থেকে সরাসরি ভিডিও (MP4, MOV, WebM — ৫০ MB পর্যন্ত) আপলোড করুন অথবা বড় ভিডিওর লিংক দিন।
+                      মোবাইলের Gallery বা File Manager থেকে সরাসরি ৫–১০ মিনিটের ভিডিও (MP4, MOV, WebM — ২৫০ MB পর্যন্ত) আপলোড করুন অথবা বড় ভিডিওর লিংক দিন।
                     </p>
                   </div>
 
@@ -2301,7 +2301,7 @@ export function AdminPanel({
                       কোর্সের মডিউল ও লেসন ভিডিও ({lessonItems.length}/৩০) *
                     </label>
                     <p className="text-xs text-[#52525B]">
-                      প্রতিটি লেসনে মোবাইলের Gallery/File Manager থেকে সরাসরি ভিডিও (৫০ MB পর্যন্ত) আপলোড
+                      প্রতিটি লেসনে মোবাইলের Gallery/File Manager থেকে সরাসরি ৫–১০ মিনিটের ভিডিও (২৫০ MB পর্যন্ত) আপলোড
                       করুন এবং Published/Unpublished স্ট্যাটাস নিয়ন্ত্রণ করুন।
                     </p>
                   </div>
@@ -2496,6 +2496,18 @@ export function AdminPanel({
                     </div>
                   ))}
                 </div>
+
+                {uploadError && (
+                  <div className="p-3.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-950">
+                    {uploadError}
+                  </div>
+                )}
+                {formSuccess && (
+                  <div className="p-3.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    <span>{formSuccess}</span>
+                  </div>
+                )}
               </div>
 
               <div className="md:col-span-2 flex flex-wrap items-center justify-end gap-3 pt-3 border-t border-black/10">

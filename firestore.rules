@@ -244,8 +244,8 @@ service cloud.firestore {
             'chunkCount' in data &&
             !('dataUrl' in data) &&
             data.kind == 'video' &&
-            data.chunkCount is number && data.chunkCount >= 1 && data.chunkCount <= 80 &&
-            data.sizeBytes >= 1 && data.sizeBytes <= 52428800
+            data.chunkCount is number && data.chunkCount >= 1 && data.chunkCount <= 1024 &&
+            data.sizeBytes >= 1 && data.sizeBytes <= 262144000
           )
         );
     }
@@ -253,8 +253,8 @@ service cloud.firestore {
     function isValidMediaChunk(data, chunkId) {
       return data.keys().hasAll(['index', 'data', 'createdBy', 'createdAt']) &&
         data.keys().hasOnly(['index', 'data', 'createdBy', 'createdAt']) &&
-        chunkId.matches('^[0-9]{1,2}$') &&
-        data.index is number && data.index >= 0 && data.index <= 79 &&
+        chunkId.matches('^[0-9]{1,4}$') &&
+        data.index is number && data.index >= 0 && data.index <= 1023 &&
         data.data is bytes && data.data.size() >= 1 && data.data.size() <= 800000 &&
         isValidId(data.createdBy) &&
         data.createdAt is timestamp;
