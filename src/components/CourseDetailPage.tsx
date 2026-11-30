@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { User } from 'firebase/auth';
 import { collection, doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import {
@@ -9,6 +9,8 @@ import {
   Copy,
   ExternalLink,
   Lock,
+  Maximize2,
+  Minimize2,
   Play,
   PlayCircle,
   Video,
@@ -62,6 +64,8 @@ export function CourseDetailPage({
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [copied, setCopied] = useState(false);
+  const [isTheaterExpanded, setIsTheaterExpanded] = useState(false);
+  const playerWrapperRef = useRef<HTMLDivElement | null>(null);
 
   const meta = CATEGORY_META[course.category];
   const isEnrolledActive = existingEnrollment?.status === 'active';
@@ -142,6 +146,26 @@ export function CourseDetailPage({
     } catch {
       // ignore clipboard errors
     }
+  };
+
+  const handleToggleFullscreenOrExpand = async () => {
+    const el = playerWrapperRef.current;
+    if (el && typeof el.requestFullscreen === 'function' && !document.fullscreenElement) {
+      try {
+        await el.requestFullscreen();
+        return;
+      } catch {
+        // Fallback to in-app theater overlay below if fullscreen is blocked by iOS/iframe
+      }
+    } else if (document.fullscreenElement) {
+      try {
+        await document.exitFullscreen();
+        return;
+      } catch {
+        // ignore exit error
+      }
+    }
+    setIsTheaterExpanded((prev) => !prev);
   };
 
   const handleCheckout = async (e: React.FormEvent) => {
@@ -246,8 +270,21 @@ export function CourseDetailPage({
             </div>
 
             {/* Big Theater Video Player */}
-            <div className="bg-white border border-black/10 rounded-2xl overflow-hidden">
-              <div className="aspect-video w-full bg-[#141416] relative">
+            <div
+              className={
+                isTheaterExpanded
+                  ? 'fixed inset-0 z-50 bg-black flex flex-col justify-between'
+                  : 'bg-white border border-black/10 rounded-2xl overflow-hidden'
+              }
+            >
+              <div
+                ref={playerWrapperRef}
+                className={
+                  isTheaterExpanded
+                    ? 'flex-1 w-full bg-black relative min-h-0'
+                    : 'aspect-video min-h-[260px] sm:min-h-[360px] w-full bg-[#141416] relative'
+                }
+              >
                 {activeSlot && activeSlot.isUnlocked && parsedActiveVideo ? (
                   <VideoPreview
                     key={`${course.id}-${activeSlot.key}-${activeSlot.url}`}
@@ -317,6 +354,25 @@ export function CourseDetailPage({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  {activeSlot?.isUnlocked && parsedActiveVideo && (
+                    <button
+                      type="button"
+                      onClick={() => void handleToggleFullscreenOrExpand()}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-black/15 bg-[#FAF9F6] text-xs font-medium text-[#141416] hover:bg-black/5 transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      {isTheaterExpanded ? (
+                        <>
+                          <Minimize2 className="w-3.5 h-3.5" />
+                          <span>ছোট করুন</span>
+                        </>
+                      ) : (
+                        <>
+                          <Maximize2 className="w-3.5 h-3.5" />
+                          <span>বড় স্ক্রিন</span>
+                        </>
+                      )}
+                    </button>
+                  )}
                   {externalFallbackUrl && (
                     <a
                       href={externalFallbackUrl}

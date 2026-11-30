@@ -44,6 +44,7 @@ import {
   deleteStorageFileByUrl,
   FIREBASE_PROJECT_ID,
   FIREBASE_STORAGE_BUCKET,
+  formatFirestoreErrorMessage,
   handleFirestoreError,
   isManagedMediaUrl,
   isStoragePermissionError,
@@ -189,6 +190,7 @@ export function AdminPanel({
   const [needsStorageGuide, setNeedsStorageGuide] = useState(false);
   const [copiedRules, setCopiedRules] = useState(false);
   const [storageStatus, setStorageStatus] = useState<'checking' | StorageBucketStatus>('checking');
+  const [savingLinkTarget, setSavingLinkTarget] = useState<'intro' | number | null>(null);
   const activeUploadCancelRef = useRef<(() => void) | null>(null);
 
   const refreshStorageStatus = async () => {
@@ -524,7 +526,8 @@ export function AdminPanel({
         | 'lessonStatuses'
         | 'isArchived'
       >
-    >
+    >,
+    errorTarget?: 'intro' | 'thumbnail' | number
   ) => {
     try {
       await updateDoc(doc(db, 'courses', courseId), {
@@ -532,10 +535,12 @@ export function AdminPanel({
         updatedAt: serverTimestamp(),
       });
     } catch (err) {
-      setFormError(
-        'Firestore-এ পরিবর্তন সংরক্ষণ করা যায়নি: ' +
-          (err instanceof Error ? err.message : String(err))
-      );
+      const friendly = formatFirestoreErrorMessage(err, 'Firestore-এ পরিবর্তন সংরক্ষণ করা যায়নি');
+      setFormError(friendly);
+      if (errorTarget !== undefined) {
+        setUploadErrorTarget(errorTarget);
+        setUploadError(friendly);
+      }
       throw err;
     }
   };
@@ -585,7 +590,7 @@ export function AdminPanel({
       setImageUrl(downloadUrl);
 
       if (editingCourse && !editingCourse.isStarterPreview) {
-        await syncExistingCourseMedia(editingCourse.id, { imageUrl: downloadUrl });
+        await syncExistingCourseMedia(editingCourse.id, { imageUrl: downloadUrl }, 'thumbnail');
         setFormSuccess('নতুন থাম্বনেইল ছবি আপলোড ও সংরক্ষণ সম্পন্ন হয়েছে।');
       } else {
         setFormSuccess('থাম্বনেইল ছবি সফলভাবে আপলোড হয়েছে। নিচে "কোর্স সংরক্ষণ করুন" চাপুন।');
@@ -605,11 +610,7 @@ export function AdminPanel({
           `মিডিয়া আপলোড ত্রুটি (${code || 'permission'}): অনুগ্রহ করে পুনরায় চেষ্টা করুন।`
         );
       } else {
-        setUploadError(
-          `থাম্বনেইল আপলোড ব্যর্থ হয়েছে${code ? ` (${code})` : ''}: ${
-            err instanceof Error ? err.message : ''
-          }`
-        );
+        setUploadError(formatFirestoreErrorMessage(err, 'থাম্বনেইল আপলোড ব্যর্থ হয়েছে'));
       }
     } finally {
       activeUploadCancelRef.current = null;
@@ -674,10 +675,14 @@ export function AdminPanel({
       if (target === 'intro') {
         setVideoUrl(downloadUrl);
         if (editingCourse && !editingCourse.isStarterPreview) {
-          await syncExistingCourseMedia(editingCourse.id, {
-            videoUrl: downloadUrl,
-            introVideoStatus,
-          });
+          await syncExistingCourseMedia(
+            editingCourse.id,
+            {
+              videoUrl: downloadUrl,
+              introVideoStatus,
+            },
+            'intro'
+          );
           setFormSuccess(
             introVideoStatus === 'published'
               ? 'ইন্ট্রো ভিডিও আপলোড ও Publish সম্পন্ন হয়েছে।'
@@ -700,11 +705,15 @@ export function AdminPanel({
         if (editingCourse && !editingCourse.isStarterPreview) {
           const validSync = nextItems.filter((i) => i.title.trim().length > 0).slice(0, 30);
           if (validSync.length > 0) {
-            await syncExistingCourseMedia(editingCourse.id, {
-              lessons: validSync.map((i) => i.title.trim().slice(0, 120)),
-              lessonVideos: validSync.map((i) => i.videoUrl.trim().slice(0, 1000)),
-              lessonStatuses: validSync.map((i) => i.status),
-            });
+            await syncExistingCourseMedia(
+              editingCourse.id,
+              {
+                lessons: validSync.map((i) => i.title.trim().slice(0, 120)),
+                lessonVideos: validSync.map((i) => i.videoUrl.trim().slice(0, 1000)),
+                lessonStatuses: validSync.map((i) => i.status),
+              },
+              target
+            );
             setFormSuccess(
               nextItems[target]?.status === 'published'
                 ? `লেসন ${target + 1}-এর ভিডিও আপলোড ও Publish সম্পন্ন হয়েছে।`
@@ -741,11 +750,7 @@ export function AdminPanel({
           }`
         );
       } else {
-        setUploadError(
-          `ভিডিও আপলোড ব্যর্থ হয়েছে${code ? ` (${code})` : ''}: ${
-            err instanceof Error ? err.message : ''
-          }`
-        );
+        setUploadError(formatFirestoreErrorMessage(err, 'ভিডিও আপলোড ব্যর্থ হয়েছে'));
       }
     } finally {
       activeUploadCancelRef.current = null;
@@ -788,9 +793,100 @@ export function AdminPanel({
         setFormSuccess(`লেসন ${target + 1}-এর ভিডিও ডিলিট করা হয়েছে।`);
       }
     } catch (err) {
-      setUploadError(
-        'ভিডিও ডিলিট করা যায়নি: ' + (err instanceof Error ? err.message : String(err))
+      setUploadErrorTarget(target);
+      setUploadError(formatFirestoreErrorMessage(err, 'ভিডিও ডিলিট করা যায়নি'));
+    }
+  };
+
+  const handleSaveVideoLink = async (target: 'intro' | number) => {
+    setUploadError('');
+    setUploadErrorTarget(null);
+    setFormError('');
+    setFormSuccess('');
+
+    const rawUrl = (target === 'intro' ? videoUrl : lessonItems[target]?.videoUrl || '').trim();
+    if (rawUrl.length > 1000) {
+      setUploadErrorTarget(target);
+      setUploadError('ভিডিও লিংকটি সর্বোচ্চ ১০০০ অক্ষরের মধ্যে হতে হবে।');
+      return;
+    }
+
+    if (target === 'intro') {
+      setVideoUrl(rawUrl);
+    } else {
+      setLessonItems((prev) =>
+        prev.map((row, idx) =>
+          idx === target
+            ? {
+                ...row,
+                title: row.title.trim() || `মডিউল ${String(idx + 1).padStart(2, '0')}`,
+                videoUrl: rawUrl,
+              }
+            : row
+        )
       );
+    }
+
+    if (!editingCourse || editingCourse.isStarterPreview) {
+      setFormSuccess(
+        rawUrl
+          ? 'ভিডিও লিংকটি প্রস্তুত হয়েছে। নিচে "কোর্স সংরক্ষণ করুন" বাটনে ক্লিক করে কোর্সটি ডেটাবেসে সেভ করুন।'
+          : 'ভিডিও লিংক খালি করা হয়েছে। নিচে "কোর্স সংরক্ষণ করুন" ক্লিক করুন।'
+      );
+      return;
+    }
+
+    setSavingLinkTarget(target);
+    try {
+      if (target === 'intro') {
+        await syncExistingCourseMedia(
+          editingCourse.id,
+          {
+            videoUrl: rawUrl,
+            introVideoStatus,
+          },
+          'intro'
+        );
+        setFormSuccess(
+          rawUrl
+            ? 'ইন্ট্রো ভিডিওর লিংক সফলভাবে Firebase-এ সংরক্ষিত হয়েছে!'
+            : 'ইন্ট্রো ভিডিওর লিংক সরানো হয়েছে।'
+        );
+      } else {
+        const nextItems = lessonItems.map((row, idx) =>
+          idx === target
+            ? {
+                ...row,
+                title: row.title.trim() || `মডিউল ${String(idx + 1).padStart(2, '0')}`,
+                videoUrl: rawUrl,
+              }
+            : row
+        );
+        const validSync = nextItems.filter((i) => i.title.trim().length > 0).slice(0, 30);
+        if (validSync.length === 0) {
+          setUploadErrorTarget(target);
+          setUploadError('কমপক্ষে ১টি লেসনের শিরোনাম লিখুন।');
+          return;
+        }
+        await syncExistingCourseMedia(
+          editingCourse.id,
+          {
+            lessons: validSync.map((i) => i.title.trim().slice(0, 120)),
+            lessonVideos: validSync.map((i) => i.videoUrl.trim().slice(0, 1000)),
+            lessonStatuses: validSync.map((i) => i.status),
+          },
+          target
+        );
+        setFormSuccess(
+          rawUrl
+            ? `ভিডিও ${target + 1}-এর লিংক সফলভাবে Firebase-এ সংরক্ষিত হয়েছে!`
+            : `ভিডিও ${target + 1}-এর লিংক সরানো হয়েছে।`
+        );
+      }
+    } catch {
+      // Error already shown via syncExistingCourseMedia
+    } finally {
+      setSavingLinkTarget(null);
     }
   };
 
@@ -978,10 +1074,7 @@ export function AdminPanel({
       setShowForm(false);
       resetForm();
     } catch (err) {
-      setFormError(
-        'কোর্সটি Firestore-এ সেভ করা যায়নি: ' +
-          (err instanceof Error ? err.message : String(err))
-      );
+      setFormError(formatFirestoreErrorMessage(err, 'কোর্সটি Firestore-এ সেভ করা যায়নি'));
     } finally {
       setSavingCourse(false);
     }
@@ -1887,7 +1980,7 @@ export function AdminPanel({
               </div>
             )}
 
-            <form onSubmit={handleSaveCourse} className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            <form noValidate onSubmit={handleSaveCourse} className="grid grid-cols-1 md:grid-cols-2 gap-5">
               {/* Thumbnail Image Upload & Preview Section */}
               <div className="md:col-span-2 p-4 sm:p-5 rounded-xl bg-[#FAF9F6] border border-black/10 grid grid-cols-1 sm:grid-cols-12 gap-5 items-start">
                 <div className="sm:col-span-5 space-y-2">
@@ -2294,14 +2387,25 @@ export function AdminPanel({
                   </div>
                 )}
 
-                <input
-                  type="text"
-                  maxLength={1000}
-                  value={videoUrl}
-                  onChange={(e) => setVideoUrl(e.target.value)}
-                  placeholder="ভিডিও URL (Firebase Storage Download URL অথবা YouTube / MP4 লিংক)"
-                  className="w-full px-3.5 py-2 bg-white border border-black/15 rounded-lg text-xs font-mono"
-                />
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                  <input
+                    type="text"
+                    maxLength={1000}
+                    value={videoUrl}
+                    onChange={(e) => setVideoUrl(e.target.value)}
+                    placeholder="Google Drive লিংক (Anyone with the link) অথবা YouTube / MP4 URL দিন"
+                    className="flex-1 px-3.5 py-2.5 bg-white border border-black/15 rounded-lg text-xs font-mono min-h-[44px]"
+                  />
+                  <button
+                    type="button"
+                    disabled={savingLinkTarget === 'intro' || uploadingTarget !== null}
+                    onClick={() => void handleSaveVideoLink('intro')}
+                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg border border-black/20 bg-white text-xs font-medium text-[#141416] hover:bg-black/5 disabled:opacity-50 cursor-pointer whitespace-nowrap min-h-[44px]"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>{savingLinkTarget === 'intro' ? 'সেভ হচ্ছে...' : 'লিংক সেভ'}</span>
+                  </button>
+                </div>
 
                 {videoUrl.trim() && (
                   <div className="space-y-1.5">
@@ -2434,11 +2538,21 @@ export function AdminPanel({
                               )
                             )
                           }
-                          placeholder="MP4 Download URL বা পাশের বাটন থেকে ভিডিও আপলোড করুন"
-                          className="flex-1 px-3 py-2 bg-white border border-black/15 rounded-lg text-xs font-mono"
+                          placeholder="Google Drive / YouTube লিংক দিন বা পাশের বাটন থেকে ভিডিও আপলোড করুন"
+                          className="flex-1 px-3 py-2 bg-white border border-black/15 rounded-lg text-xs font-mono min-h-[42px]"
                         />
 
-                        <div className="flex items-center gap-2 shrink-0">
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            disabled={savingLinkTarget === idx || uploadingTarget !== null}
+                            onClick={() => void handleSaveVideoLink(idx)}
+                            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-black/20 bg-white text-xs font-medium text-[#141416] hover:bg-black/5 disabled:opacity-50 cursor-pointer whitespace-nowrap min-h-[42px]"
+                          >
+                            <Save className="w-3.5 h-3.5" />
+                            <span>{savingLinkTarget === idx ? 'সেভ হচ্ছে...' : 'লিংক সেভ'}</span>
+                          </button>
+
                           <label className="relative inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#141416] text-white text-xs font-medium hover:bg-black/85 cursor-pointer whitespace-nowrap min-h-[42px] flex-1 sm:flex-none">
                             <Upload className="w-3.5 h-3.5" />
                             <span>
@@ -2548,6 +2662,11 @@ export function AdminPanel({
                   ))}
                 </div>
 
+                {formError && (
+                  <div className="p-3.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800">
+                    {formError}
+                  </div>
+                )}
                 {uploadError && (
                   <div className="p-3.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-950">
                     {uploadError}

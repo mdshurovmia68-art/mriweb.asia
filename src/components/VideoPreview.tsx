@@ -146,7 +146,8 @@ export function VideoPreview({ url, title, posterUrl, className = '' }: VideoPre
         src={parsed.src}
         title={title}
         className={`w-full h-full border-0 ${className}`}
-        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
+        referrerPolicy="strict-origin-when-cross-origin"
         allowFullScreen
       />
     );

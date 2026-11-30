@@ -7,7 +7,6 @@ import {
   getDoc,
   getDocFromServer,
   getFirestore,
-  initializeFirestore,
 } from 'firebase/firestore';
 import {
   deleteObject,
@@ -21,19 +20,7 @@ import firebaseConfig from '../firebase-applet-config.json';
 
 const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 
-function createFirestoreClient() {
-  try {
-    return initializeFirestore(
-      app,
-      { experimentalAutoDetectLongPolling: true },
-      firebaseConfig.firestoreDatabaseId
-    );
-  } catch {
-    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
-  }
-}
-
-export const db = createFirestoreClient();
+export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const storage = getStorage(app);
 
@@ -418,7 +405,7 @@ function readFileAsDataUrl(file: File): Promise<string> {
   });
 }
 
-const FIRESTORE_VIDEO_CHUNK_BYTES = 384 * 1024;
+const FIRESTORE_VIDEO_CHUNK_BYTES = 512 * 1024;
 const MAX_FIRESTORE_CHUNKED_VIDEO_BYTES = 250 * 1024 * 1024;
 const MAX_FIRESTORE_VIDEO_CHUNKS = 1024;
 const XHR_INACTIVITY_TIMEOUT_MS = 45000;
@@ -1318,6 +1305,34 @@ export function isStoragePermissionError(err: unknown): boolean {
     msg.includes('storage/bucket-not-found') ||
     msg.includes('not activated')
   );
+}
+
+export function formatFirestoreErrorMessage(
+  err: unknown,
+  fallback = 'ডেটাবেসে সংরক্ষণ ব্যর্থ হয়েছে।'
+): string {
+  const code = ((err as { code?: string })?.code || '').toLowerCase();
+  const rawMsg = err instanceof Error ? err.message : String(err || '');
+  const msg = rawMsg.toLowerCase();
+
+  if (
+    code.includes('resource-exhausted') ||
+    msg.includes('quota') ||
+    msg.includes('resource_exhausted') ||
+    msg.includes('resource-exhausted')
+  ) {
+    return 'আজকের ফ্রি Firebase ডেটাবেস রাইট কোটা (Free daily write quota) পূর্ণ হয়ে গেছে। আগামীকাল কোটা রিসেট হলে আবার সেভ ও আপলোড করা যাবে। বড় ভিডিও সরাসরি আপলোড না করে Google Drive ("Anyone with the link") লিংক দিলে কোটা শেষ হবে না।';
+  }
+  if (code.includes('permission-denied') || msg.includes('permission') || msg.includes('insufficient')) {
+    return 'এডমিন অ্যাকাউন্ট যাচাই হয়নি বা অনুমতি নেই। অনুগ্রহ করে mdshurovmia68@gmail.com দিয়ে লগইন করে আবার চেষ্টা করুন।';
+  }
+  if (code.includes('unauthenticated') || msg.includes('unauthenticated')) {
+    return 'আপনার লগইন সেশন মেয়াদোত্তীর্ণ হয়েছে। অনুগ্রহ করে লগআউট করে পুনরায় জিমেইল দিয়ে লগইন করুন।';
+  }
+  if (code.includes('unavailable') || msg.includes('offline') || msg.includes('network')) {
+    return 'Firebase সার্ভারের সাথে সংযোগ পাওয়া যাচ্ছে না। ইন্টারনেট সংযোগ যাচাই করে আবার চেষ্টা করুন।';
+  }
+  return rawMsg ? `${fallback} (${rawMsg})` : fallback;
 }
 
 export async function testFirestoreConnection(): Promise<string | null> {

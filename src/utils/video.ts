@@ -20,7 +20,11 @@ export function parseVideoUrl(rawUrl?: string): ParsedVideoSource | null {
       if (v) {
         return { type: 'iframe', src: `https://www.youtube.com/embed/${v}?rel=0` };
       }
-      if (parsed.pathname.startsWith('/embed/') || parsed.pathname.startsWith('/shorts/')) {
+      if (
+        parsed.pathname.startsWith('/embed/') ||
+        parsed.pathname.startsWith('/shorts/') ||
+        parsed.pathname.startsWith('/live/')
+      ) {
         const id = parsed.pathname.split('/')[2];
         if (id) {
           return { type: 'iframe', src: `https://www.youtube.com/embed/${id}?rel=0` };
@@ -28,17 +32,19 @@ export function parseVideoUrl(rawUrl?: string): ParsedVideoSource | null {
       }
     }
     if (host === 'youtu.be') {
-      const id = parsed.pathname.slice(1);
+      const id = parsed.pathname.replace(/^\/+|\/+$/g, '').split('/')[0];
       if (id) {
         return { type: 'iframe', src: `https://www.youtube.com/embed/${id}?rel=0` };
       }
     }
 
-    // Google Drive
-    if (host.includes('drive.google.com')) {
-      const match = parsed.pathname.match(/\/file\/d\/([^/]+)/);
-      if (match?.[1]) {
-        return { type: 'iframe', src: `https://drive.google.com/file/d/${match[1]}/preview` };
+    // Google Drive (/file/d/ID, /file/u/0/d/ID, /open?id=ID, /uc?id=ID)
+    if (host.includes('drive.google.com') || host.includes('docs.google.com')) {
+      const pathMatch = parsed.pathname.match(/\/(?:file\/(?:u\/\d+\/)?)?d\/([a-zA-Z0-9_-]+)/);
+      const idFromQuery = parsed.searchParams.get('id');
+      const driveId = pathMatch?.[1] || idFromQuery;
+      if (driveId) {
+        return { type: 'iframe', src: `https://drive.google.com/file/d/${driveId}/preview` };
       }
     }
 
