@@ -60,6 +60,169 @@ export type DashboardSectionKey =
   | 'support'
   | 'referral';
 
+export interface DashboardQuickButtonsProps {
+  activeKey: DashboardSectionKey | null;
+  enrollmentsCount: number;
+  courses: Course[];
+  referralCount: number;
+  isSignedIn: boolean;
+  onSelect: (key: DashboardSectionKey) => void;
+}
+
+const WHATSAPP_SUPPORT_URL = 'https://wa.me/8801951606661';
+
+export function DashboardQuickButtons({
+  activeKey,
+  enrollmentsCount,
+  courses,
+  referralCount,
+  isSignedIn,
+  onSelect,
+}: DashboardQuickButtonsProps) {
+  const activeCourses = useMemo(() => courses.filter((c) => !c.isArchived), [courses]);
+
+  const dashboardButtons: {
+    key: DashboardSectionKey;
+    label: string;
+    enSub: string;
+    icon: React.ComponentType<{ className?: string }>;
+    count?: number;
+    href?: string;
+  }[] = [
+    {
+      key: 'my-courses',
+      label: 'আমার কোর্স',
+      enSub: 'My Courses',
+      icon: BookOpen,
+      count: isSignedIn ? enrollmentsCount : undefined,
+    },
+    {
+      key: 'all-courses',
+      label: 'সকল কোর্স',
+      enSub: 'All Courses',
+      icon: LayoutGrid,
+      count: activeCourses.length,
+    },
+    {
+      key: 'diamond-courses',
+      label: 'ডায়মন্ড কোর্স',
+      enSub: 'Diamond',
+      icon: Gem,
+      count: activeCourses.filter((c) => c.category === 'diamond').length,
+    },
+    {
+      key: 'platinum-courses',
+      label: 'প্লাটিনাম কোর্স',
+      enSub: 'Platinum',
+      icon: Crown,
+      count: activeCourses.filter((c) => c.category === 'platinum').length,
+    },
+    {
+      key: 'gold-courses',
+      label: 'গোল্ড কোর্স',
+      enSub: 'Gold',
+      icon: Award,
+      count: activeCourses.filter((c) => c.category === 'gold').length,
+    },
+    {
+      key: 'support',
+      label: 'আমার সাপোর্ট',
+      enSub: 'WhatsApp · 01951606661',
+      icon: Headphones,
+      href: WHATSAPP_SUPPORT_URL,
+    },
+    {
+      key: 'referral',
+      label: 'রেফারেল',
+      enSub: 'Referral',
+      icon: Share2,
+      count: isSignedIn ? referralCount : undefined,
+    },
+  ];
+
+  return (
+    <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
+      {dashboardButtons.map((btn) => {
+        const Icon = btn.icon;
+        const isActive = activeKey === btn.key;
+        const sharedClass = `flex flex-col items-start justify-between p-4 rounded-xl border text-left transition-all cursor-pointer min-h-[92px] ${
+          isActive
+            ? 'bg-[#141416] text-white border-[#141416] shadow-sm'
+            : 'bg-white text-[#141416] border-black/10 hover:border-black/30 hover:-translate-y-0.5'
+        }`;
+
+        const innerContent = (
+          <>
+            <div className="w-full flex items-center justify-between gap-2 mb-2.5">
+              <Icon
+                className={`w-5 h-5 shrink-0 ${
+                  btn.href
+                    ? 'text-emerald-700'
+                    : isActive
+                    ? 'text-white'
+                    : 'text-[#141416]'
+                }`}
+              />
+              {btn.href ? (
+                <ArrowUpRight className="w-4 h-4 shrink-0 text-emerald-700" />
+              ) : (
+                typeof btn.count === 'number' && (
+                  <span
+                    className={`text-xs font-mono tabular-nums font-semibold ${
+                      isActive ? 'text-white/80' : 'text-[#52525B]'
+                    }`}
+                  >
+                    {btn.count}
+                  </span>
+                )
+              )}
+            </div>
+            <div>
+              <div className="text-sm font-semibold leading-tight">{btn.label}</div>
+              <div
+                className={`text-[11px] mt-0.5 ${
+                  btn.href
+                    ? 'text-emerald-700 font-medium'
+                    : isActive
+                    ? 'text-white/70'
+                    : 'text-[#52525B]'
+                }`}
+              >
+                {btn.enSub}
+              </div>
+            </div>
+          </>
+        );
+
+        if (btn.href) {
+          return (
+            <a
+              key={btn.key}
+              href={btn.href}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={sharedClass}
+            >
+              {innerContent}
+            </a>
+          );
+        }
+
+        return (
+          <button
+            key={btn.key}
+            type="button"
+            onClick={() => onSelect(btn.key)}
+            className={sharedClass}
+          >
+            {innerContent}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 interface StudentDashboardProps {
   user: User;
   profile: UserProfile | null;
@@ -68,6 +231,10 @@ interface StudentDashboardProps {
   courses: Course[];
   announcements: Announcement[];
   onOpenCourse: (course: Course, videoKey?: string) => void;
+  activeSection?: DashboardSectionKey;
+  onChangeSection?: (section: DashboardSectionKey) => void;
+  onReferralCountChange?: (count: number) => void;
+  hideQuickButtons?: boolean;
 }
 
 export function StudentDashboard({
@@ -78,8 +245,17 @@ export function StudentDashboard({
   courses,
   announcements,
   onOpenCourse,
+  activeSection: controlledSection,
+  onChangeSection,
+  onReferralCountChange,
+  hideQuickButtons = false,
 }: StudentDashboardProps) {
-  const [activeSection, setActiveSection] = useState<DashboardSectionKey>('my-courses');
+  const [internalSection, setInternalSection] = useState<DashboardSectionKey>('my-courses');
+  const activeSection = controlledSection ?? internalSection;
+  const setActiveSection = (section: DashboardSectionKey) => {
+    setInternalSection(section);
+    onChangeSection?.(section);
+  };
 
   // Profile state
   const [displayName, setDisplayName] = useState(profile?.displayName || user.displayName || '');
@@ -197,12 +373,13 @@ export function StudentDashboard({
           return tB - tA;
         });
         setReferralClaims(list);
+        onReferralCountChange?.(list.length);
       },
       (err) => handleFirestoreError(err, OperationType.LIST, 'referralClaims')
     );
 
     return () => unsubClaims();
-  }, [user.uid, user.emailVerified]);
+  }, [user.uid, user.emailVerified, onReferralCountChange]);
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -341,67 +518,6 @@ export function StudentDashboard({
     return activeCourses;
   }, [activeCourses, activeSection]);
 
-  const WHATSAPP_SUPPORT_URL = 'https://wa.me/8801951606661';
-
-  const dashboardButtons: {
-    key: DashboardSectionKey;
-    label: string;
-    enSub: string;
-    icon: React.ComponentType<{ className?: string }>;
-    count?: number;
-    href?: string;
-  }[] = [
-    {
-      key: 'my-courses',
-      label: 'আমার কোর্স',
-      enSub: 'My Courses',
-      icon: BookOpen,
-      count: enrollments.length,
-    },
-    {
-      key: 'all-courses',
-      label: 'সকল কোর্স',
-      enSub: 'All Courses',
-      icon: LayoutGrid,
-      count: activeCourses.length,
-    },
-    {
-      key: 'diamond-courses',
-      label: 'ডায়মন্ড কোর্স',
-      enSub: 'Diamond',
-      icon: Gem,
-      count: activeCourses.filter((c) => c.category === 'diamond').length,
-    },
-    {
-      key: 'platinum-courses',
-      label: 'প্লাটিনাম কোর্স',
-      enSub: 'Platinum',
-      icon: Crown,
-      count: activeCourses.filter((c) => c.category === 'platinum').length,
-    },
-    {
-      key: 'gold-courses',
-      label: 'গোল্ড কোর্স',
-      enSub: 'Gold',
-      icon: Award,
-      count: activeCourses.filter((c) => c.category === 'gold').length,
-    },
-    {
-      key: 'support',
-      label: 'আমার সাপোর্ট',
-      enSub: 'WhatsApp · 01951606661',
-      icon: Headphones,
-      href: WHATSAPP_SUPPORT_URL,
-    },
-    {
-      key: 'referral',
-      label: 'রেফারেল',
-      enSub: 'Referral',
-      icon: Share2,
-      count: referralClaims.length,
-    },
-  ];
-
   const statusBadge = (status: Enrollment['status']) => {
     if (status === 'active') {
       return (
@@ -441,10 +557,10 @@ export function StudentDashboard({
   };
 
   return (
-    <section id="my-courses" className="py-14 sm:py-16 border-t border-black/10 bg-[#FAF9F6]">
-      <div className="max-w-[1200px] mx-auto px-4 sm:px-6 space-y-8">
+    <section id="my-courses" className="py-8 sm:py-10 border-b border-black/10 bg-[#FAF9F6]">
+      <div className="max-w-[1200px] mx-auto px-4 sm:px-6 space-y-7">
         {/* Top Heading */}
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
           <div>
             <p className="text-xs font-medium text-[#52525B] mb-1">শিক্ষার্থী ড্যাশবোর্ড</p>
             <h2 className="text-2xl sm:text-3xl font-semibold text-[#141416]">
@@ -456,126 +572,16 @@ export function StudentDashboard({
           </p>
         </div>
 
-        {/* Published Announcements Section (Firebase Live) */}
-        {announcements.length > 0 && (
-          <div className="bg-white border border-black/10 rounded-2xl p-5 sm:p-6 space-y-4">
-            <div className="flex items-center justify-between gap-3 pb-3 border-b border-black/10">
-              <div className="flex items-center gap-2">
-                <Megaphone className="w-5 h-5 text-[#1D4ED8]" />
-                <h3 className="text-base font-semibold text-[#141416]">
-                  জরুরি ঘোষণা ও নোটিশ ({announcements.length})
-                </h3>
-              </div>
-              <span className="text-xs text-[#52525B]">এডমিন আপডেট</span>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {announcements.map((ann) => (
-                <div
-                  key={ann.id}
-                  className="rounded-xl border border-black/10 bg-[#FAF9F6] overflow-hidden flex flex-col sm:flex-row"
-                >
-                  {ann.imageUrl && (
-                    <div className="sm:w-36 aspect-[16/10] sm:aspect-auto bg-[#EAE6DD] shrink-0">
-                      <SafeImage
-                        src={ann.imageUrl}
-                        alt={ann.title}
-                        className="w-full h-full object-cover"
-                      />
-                    </div>
-                  )}
-                  <div className="p-4 flex-1 min-w-0">
-                    <h4 className="text-sm font-semibold text-[#141416] mb-1">{ann.title}</h4>
-                    <p className="text-xs sm:text-sm text-[#52525B] leading-relaxed whitespace-pre-line">
-                      {ann.description}
-                    </p>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
+        {!hideQuickButtons && (
+          <DashboardQuickButtons
+            activeKey={activeSection}
+            enrollmentsCount={enrollments.length}
+            courses={courses}
+            referralCount={referralClaims.length}
+            isSignedIn={true}
+            onSelect={setActiveSection}
+          />
         )}
-
-        {/* 7 Mobile-Responsive Dashboard Navigation Buttons with Icons */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
-          {dashboardButtons.map((btn) => {
-            const Icon = btn.icon;
-            const isActive = activeSection === btn.key;
-            const sharedClass = `flex flex-col items-start justify-between p-4 rounded-xl border text-left transition-all cursor-pointer min-h-[92px] ${
-              isActive
-                ? 'bg-[#141416] text-white border-[#141416] shadow-sm'
-                : 'bg-white text-[#141416] border-black/10 hover:border-black/30 hover:-translate-y-0.5'
-            }`;
-
-            const innerContent = (
-              <>
-                <div className="w-full flex items-center justify-between gap-2 mb-2.5">
-                  <Icon
-                    className={`w-5 h-5 shrink-0 ${
-                      btn.href
-                        ? 'text-emerald-700'
-                        : isActive
-                        ? 'text-white'
-                        : 'text-[#141416]'
-                    }`}
-                  />
-                  {btn.href ? (
-                    <ArrowUpRight className="w-4 h-4 shrink-0 text-emerald-700" />
-                  ) : (
-                    typeof btn.count === 'number' && (
-                      <span
-                        className={`text-xs font-mono tabular-nums font-semibold ${
-                          isActive ? 'text-white/80' : 'text-[#52525B]'
-                        }`}
-                      >
-                        {btn.count}
-                      </span>
-                    )
-                  )}
-                </div>
-                <div>
-                  <div className="text-sm font-semibold leading-tight">{btn.label}</div>
-                  <div
-                    className={`text-[11px] mt-0.5 ${
-                      btn.href
-                        ? 'text-emerald-700 font-medium'
-                        : isActive
-                        ? 'text-white/70'
-                        : 'text-[#52525B]'
-                    }`}
-                  >
-                    {btn.enSub}
-                  </div>
-                </div>
-              </>
-            );
-
-            if (btn.href) {
-              return (
-                <a
-                  key={btn.key}
-                  href={btn.href}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className={sharedClass}
-                >
-                  {innerContent}
-                </a>
-              );
-            }
-
-            return (
-              <button
-                key={btn.key}
-                type="button"
-                onClick={() => setActiveSection(btn.key)}
-                className={sharedClass}
-              >
-                {innerContent}
-              </button>
-            );
-          })}
-        </div>
 
         {/* Section Content Switcher */}
         {activeSection === 'my-courses' && (
@@ -1183,6 +1189,46 @@ export function StudentDashboard({
                   ))}
                 </div>
               )}
+            </div>
+          </div>
+        )}
+
+        {/* Published Announcements Section (Firebase Live) */}
+        {announcements.length > 0 && (
+          <div className="bg-white border border-black/10 rounded-2xl p-5 sm:p-6 space-y-4">
+            <div className="flex items-center justify-between gap-3 pb-3 border-b border-black/10">
+              <div className="flex items-center gap-2">
+                <Megaphone className="w-5 h-5 text-[#1D4ED8]" />
+                <h3 className="text-base font-semibold text-[#141416]">
+                  জরুরি ঘোষণা ও নোটিশ ({announcements.length})
+                </h3>
+              </div>
+              <span className="text-xs text-[#52525B]">এডমিন আপডেট</span>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {announcements.map((ann) => (
+                <div
+                  key={ann.id}
+                  className="rounded-xl border border-black/10 bg-[#FAF9F6] overflow-hidden flex flex-col sm:flex-row"
+                >
+                  {ann.imageUrl && (
+                    <div className="sm:w-36 aspect-[16/10] sm:aspect-auto bg-[#EAE6DD] shrink-0">
+                      <SafeImage
+                        src={ann.imageUrl}
+                        alt={ann.title}
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
+                  )}
+                  <div className="p-4 flex-1 min-w-0">
+                    <h4 className="text-sm font-semibold text-[#141416] mb-1">{ann.title}</h4>
+                    <p className="text-xs sm:text-sm text-[#52525B] leading-relaxed whitespace-pre-line">
+                      {ann.description}
+                    </p>
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
         )}

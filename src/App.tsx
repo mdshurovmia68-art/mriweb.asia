@@ -26,7 +26,11 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { SafeImage } from './components/SafeImage';
-import { StudentDashboard } from './components/StudentDashboard';
+import {
+  DashboardQuickButtons,
+  DashboardSectionKey,
+  StudentDashboard,
+} from './components/StudentDashboard';
 import { STARTER_COURSES } from './data/starterCourses';
 import {
   auth,
@@ -79,6 +83,8 @@ function MainApp() {
   });
   const [initialVideoKey, setInitialVideoKey] = useState<string | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [dashboardSection, setDashboardSection] = useState<DashboardSectionKey>('my-courses');
+  const [referralCount, setReferralCount] = useState(0);
 
   // Capture referral code from ?ref=CODE if present
   useEffect(() => {
@@ -449,6 +455,32 @@ function MainApp() {
     document.getElementById('courses')?.scrollIntoView({ behavior: 'smooth' });
   };
 
+  const handleQuickButtonSelect = (key: DashboardSectionKey) => {
+    if (key === 'all-courses') {
+      setSelectedCategory('all');
+    } else if (key === 'diamond-courses') {
+      setSelectedCategory('diamond');
+    } else if (key === 'platinum-courses') {
+      setSelectedCategory('platinum');
+    } else if (key === 'gold-courses') {
+      setSelectedCategory('gold');
+    }
+
+    if (!user) {
+      if (key === 'my-courses' || key === 'referral') {
+        setAuthModalOpen(true);
+        return;
+      }
+      setDashboardSection(key);
+      setTimeout(() => {
+        document.getElementById('courses')?.scrollIntoView({ behavior: 'smooth' });
+      }, 20);
+      return;
+    }
+
+    setDashboardSection(key);
+  };
+
   return (
     <div className="min-h-screen flex flex-col bg-[#FAF9F6] text-[#141416]">
       {/* Strict 3-Zone Top Bar Contract */}
@@ -559,6 +591,37 @@ function MainApp() {
           />
         ) : (
           <>
+            {/* Top Quick-Launch Navigation Buttons (Right at the start of the site) */}
+            <section className="pt-5 pb-5 sm:pt-6 sm:pb-6 border-b border-black/10 bg-[#FAF9F6]">
+              <div className="max-w-[1200px] mx-auto px-4 sm:px-6">
+                <DashboardQuickButtons
+                  activeKey={user ? dashboardSection : null}
+                  enrollmentsCount={myEnrollments.length}
+                  courses={displayCourses}
+                  referralCount={referralCount}
+                  isSignedIn={Boolean(user)}
+                  onSelect={handleQuickButtonSelect}
+                />
+              </div>
+            </section>
+
+            {/* Signed-in Student Dashboard immediately below the top buttons */}
+            {user && (
+              <StudentDashboard
+                user={user}
+                profile={profile}
+                privateInfo={privateInfo}
+                enrollments={myEnrollments}
+                courses={displayCourses}
+                announcements={publishedAnnouncements}
+                onOpenCourse={(c, videoKey) => openCoursePage(c, videoKey)}
+                activeSection={dashboardSection}
+                onChangeSection={setDashboardSection}
+                onReferralCountChange={setReferralCount}
+                hideQuickButtons={true}
+              />
+            )}
+
             {/* Section 1: Editorial Hero Split (Dynamic Daily Post + Fallback) */}
         {(() => {
           const activeDailyPost = publishedDailyPosts[0] || null;
@@ -904,19 +967,6 @@ function MainApp() {
             )}
           </div>
         </section>
-
-        {/* Section 4: Signed-in Student Dashboard */}
-        {user && (
-          <StudentDashboard
-            user={user}
-            profile={profile}
-            privateInfo={privateInfo}
-            enrollments={myEnrollments}
-            courses={displayCourses}
-            announcements={publishedAnnouncements}
-            onOpenCourse={(c, videoKey) => openCoursePage(c, videoKey)}
-          />
-        )}
 
         {/* Section 5: Exclusive Admin Panel for mdshurovmia68@gmail.com */}
         {isAdmin && user && (
