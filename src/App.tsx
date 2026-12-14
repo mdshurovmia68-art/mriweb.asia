@@ -23,6 +23,7 @@ import { AdminPanel } from './components/AdminPanel';
 import { AuthModal } from './components/AuthModal';
 import { CourseDetailPage } from './components/CourseDetailPage';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { FloatingCommunityButtons } from './components/FloatingCommunityButtons';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { SafeImage } from './components/SafeImage';
@@ -1031,6 +1032,7 @@ function MainApp() {
         </div>
       </footer>
 
+      <FloatingCommunityButtons />
       <OfflineIndicator />
       <AuthModal isOpen={authModalOpen} onClose={() => setAuthModalOpen(false)} />
     </div>
