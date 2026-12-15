@@ -1032,7 +1032,12 @@ function MainApp() {
         </div>
       </footer>
 
-      <FloatingCommunityButtons />
+      <FloatingCommunityButtons
+        telegramUrl={sitePoster?.telegramUrl}
+        isAdmin={isAdmin}
+        adminUid={user?.uid}
+        currentPoster={sitePoster}
+      />
       <OfflineIndicator />
       <AuthModal isOpen={authModalOpen} onClose={() => setAuthModalOpen(false)} />
     </div>

@@ -165,9 +165,10 @@ service cloud.firestore {
 
     function isValidSitePoster(data) {
       return data.keys().hasAll(['imageUrl', 'title', 'updatedBy', 'updatedAt']) &&
-        data.keys().hasOnly(['imageUrl', 'title', 'updatedBy', 'updatedAt']) &&
+        data.keys().hasOnly(['imageUrl', 'title', 'telegramUrl', 'updatedBy', 'updatedAt']) &&
         data.imageUrl is string && data.imageUrl.size() >= 1 && data.imageUrl.size() <= 1000 &&
         data.title is string && data.title.size() <= 120 &&
+        (!('telegramUrl' in data) || (data.telegramUrl is string && data.telegramUrl.size() <= 300)) &&
         isValidId(data.updatedBy) &&
         data.updatedAt is timestamp;
     }
@@ -459,7 +460,7 @@ service cloud.firestore {
         incoming().updatedBy == request.auth.uid &&
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'imageUrl', 'title', 'updatedBy', 'updatedAt'
+          'imageUrl', 'title', 'telegramUrl', 'updatedBy', 'updatedAt'
         ]);
 
       allow delete: if isAdmin() && docId == 'homepage';

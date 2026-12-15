@@ -72,6 +72,7 @@ import {
   VideoPublishStatus,
 } from '../types';
 import { getIntroVideoStatus, getLessonVideoStatus, getPublishedCourseVideos } from '../utils/video';
+import { normalizeTelegramUrl } from './FloatingCommunityButtons';
 import { SafeImage } from './SafeImage';
 import { VideoPreview } from './VideoPreview';
 
@@ -292,6 +293,7 @@ export function AdminPanel({
   const [posterTitle, setPosterTitle] = useState(
     sitePoster?.title || 'M.R.I WEB আধুনিক স্টুডিও ও লার্নিং ডেস্ক'
   );
+  const [telegramUrl, setTelegramUrl] = useState(sitePoster?.telegramUrl || '');
   const [posterUploading, setPosterUploading] = useState(false);
   const [posterUploadInfo, setPosterUploadInfo] = useState<UploadProgressInfo>({
     percent: 0,
@@ -316,6 +318,7 @@ export function AdminPanel({
     if (sitePoster) {
       setPosterUrl(sitePoster.imageUrl);
       setPosterTitle(sitePoster.title || 'M.R.I WEB হোমপেজ পোস্টার');
+      setTelegramUrl(sitePoster.telegramUrl || '');
     }
   }, [sitePoster]);
 
@@ -1321,11 +1324,13 @@ export function AdminPanel({
       const url = await promise;
       setPosterUrl(url);
 
-      // Immediately save real Download URL to Firestore
+      // Immediately save real Download URL to Firestore (preserving Telegram URL)
       const cleanTitle = (posterTitle.trim() || 'M.R.I WEB হোমপেজ পোস্টার').slice(0, 120);
+      const cleanTelegram = normalizeTelegramUrl(telegramUrl).slice(0, 300);
       await setDoc(doc(db, 'siteSettings', 'homepage'), {
         imageUrl: url,
         title: cleanTitle,
+        telegramUrl: cleanTelegram,
         updatedBy: user.uid,
         updatedAt: serverTimestamp(),
       });
@@ -1355,9 +1360,15 @@ export function AdminPanel({
     setPosterSuccess('');
     const cleanUrl = posterUrl.trim().slice(0, 1000);
     const cleanTitle = (posterTitle.trim() || 'M.R.I WEB হোমপেজ পোস্টার').slice(0, 120);
+    const rawTelegram = telegramUrl.trim();
+    const cleanTelegram = rawTelegram ? normalizeTelegramUrl(rawTelegram).slice(0, 300) : '';
 
     if (!cleanUrl) {
       setPosterError('পোস্টারের ছবি আপলোড করুন অথবা ছবির URL দিন।');
+      return;
+    }
+    if (rawTelegram && !cleanTelegram) {
+      setPosterError('সঠিক টেলিগ্রাম চ্যানেল লিংক দিন (যেমন: https://t.me/channel বা @channel)।');
       return;
     }
 
@@ -1366,10 +1377,12 @@ export function AdminPanel({
       await setDoc(doc(db, 'siteSettings', 'homepage'), {
         imageUrl: cleanUrl,
         title: cleanTitle,
+        telegramUrl: cleanTelegram,
         updatedBy: user.uid,
         updatedAt: serverTimestamp(),
       });
-      setPosterSuccess('পোস্টার সফলভাবে সংরক্ষণ ও হোমপেজে আপডেট হয়েছে।');
+      setTelegramUrl(cleanTelegram);
+      setPosterSuccess('পোস্টার ও টেলিগ্রাম সেটিংস সফলভাবে সংরক্ষণ ও আপডেট হয়েছে।');
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, 'siteSettings/homepage');
     } finally {
@@ -1385,9 +1398,11 @@ export function AdminPanel({
       if (isManagedMediaUrl(posterUrl)) {
         void deleteStorageFileByUrl(posterUrl).catch(() => {});
       }
+      const cleanTelegram = normalizeTelegramUrl(telegramUrl).slice(0, 300);
       await setDoc(doc(db, 'siteSettings', 'homepage'), {
         imageUrl: DEFAULT_HERO_POSTER,
         title: 'M.R.I WEB আধুনিক স্টুডিও ও লার্নিং ডেস্ক',
+        telegramUrl: cleanTelegram,
         updatedBy: user.uid,
         updatedAt: serverTimestamp(),
       });
@@ -1917,7 +1932,7 @@ export function AdminPanel({
               { key: 'category-images', label: 'Manage Category Images' },
               { key: 'orders', label: `অর্ডার (${enrollments.length})` },
               { key: 'announcements', label: `ঘোষণা (${announcements.length})` },
-              { key: 'poster', label: 'পোস্টার পরিবর্তন' },
+              { key: 'poster', label: 'পোস্টার ও টেলিগ্রাম' },
               { key: 'support', label: `সাপোর্ট (${openTicketsCount})` },
               { key: 'students', label: `শিক্ষার্থী (${students.length})` },
             ] as const
@@ -3997,6 +4012,23 @@ export function AdminPanel({
                     placeholder="M.R.I WEB প্রিমিয়াম কোর্স প্ল্যাটফর্ম"
                     className="w-full px-3.5 py-2 border border-black/15 rounded-lg text-sm"
                   />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-[#52525B] mb-1">
+                    টেলিগ্রাম চ্যানেলের লিংক (ভাসমান বাটন)
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={300}
+                    value={telegramUrl}
+                    onChange={(e) => setTelegramUrl(e.target.value)}
+                    placeholder="https://t.me/your_channel অথবা @channel"
+                    className="w-full px-3.5 py-2 border border-black/15 rounded-lg text-xs font-mono"
+                  />
+                  <p className="text-[11px] text-[#52525B] mt-1">
+                    এখানে টেলিগ্রাম চ্যানেলের লিংক দিয়ে Save করলে স্ক্রিনের নিচের ভাসমান বাটনে ক্লিক করলেই চ্যানেল খুলবে।
+                  </p>
                 </div>
 
                 <button

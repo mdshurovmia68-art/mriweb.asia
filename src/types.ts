@@ -38,6 +38,7 @@ export interface Announcement {
 export interface SitePoster {
   imageUrl: string;
   title: string;
+  telegramUrl?: string;
   updatedBy?: string;
   updatedAt?: unknown;
 }
